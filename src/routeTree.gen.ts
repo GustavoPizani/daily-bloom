@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as MorningRouteImport } from './routes/morning'
+import { Route as FoodRouteImport } from './routes/food'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as IndexRouteImport } from './routes/index'
 
 const MorningRoute = MorningRouteImport.update({
   id: '/morning',
   path: '/morning',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FoodRoute = FoodRouteImport.update({
+  id: '/food',
+  path: '/food',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthRoute = AuthRouteImport.update({
@@ -32,30 +38,34 @@ const IndexRoute = IndexRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/food': typeof FoodRoute
   '/morning': typeof MorningRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/food': typeof FoodRoute
   '/morning': typeof MorningRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/food': typeof FoodRoute
   '/morning': typeof MorningRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/morning'
+  fullPaths: '/' | '/auth' | '/food' | '/morning'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/morning'
-  id: '__root__' | '/' | '/auth' | '/morning'
+  to: '/' | '/auth' | '/food' | '/morning'
+  id: '__root__' | '/' | '/auth' | '/food' | '/morning'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthRoute: typeof AuthRoute
+  FoodRoute: typeof FoodRoute
   MorningRoute: typeof MorningRoute
 }
 
@@ -66,6 +76,13 @@ declare module '@tanstack/react-router' {
       path: '/morning'
       fullPath: '/morning'
       preLoaderRoute: typeof MorningRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/food': {
+      id: '/food'
+      path: '/food'
+      fullPath: '/food'
+      preLoaderRoute: typeof FoodRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth': {
@@ -88,6 +105,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthRoute: AuthRoute,
+  FoodRoute: FoodRoute,
   MorningRoute: MorningRoute,
 }
 export const routeTree = rootRouteImport

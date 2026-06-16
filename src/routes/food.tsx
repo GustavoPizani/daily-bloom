@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Plus, X, Droplet, Hamburger } from "lucide-react";
+import { Plus, X, Droplet, Pizza } from "lucide-react";
 import { useState } from "react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey } from "@/lib/store";
@@ -163,7 +163,7 @@ function FoodPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="flex items-center gap-2">
-                <Hamburger className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
+                <Pizza className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} />
                 <p className="text-sm">Limite: 1x a cada {targets.fastFoodEveryNDays} dias</p>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
