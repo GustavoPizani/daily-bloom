@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Check, Plus, X } from "lucide-react";
 import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey } from "@/lib/store";
 
@@ -12,7 +13,7 @@ export const Route = createFileRoute("/morning")({
 function MorningPage() {
   const date = todayKey();
   const log = useStore((s) => s.morning[date]);
-  const checklist = useStore((s) => s.morningChecklist.filter((m) => !m.paused));
+  const checklist = useStore(useShallow((s) => s.morningChecklist.filter((m) => !m.paused)));
   const targets = useStore((s) => s.targets);
   const setTime = useStore((s) => s.setMorningTime);
   const toggle = useStore((s) => s.toggleMorning);

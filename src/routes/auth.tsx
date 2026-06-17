@@ -8,32 +8,44 @@ export const Route = createFileRoute("/auth")({
 
 function AuthPage() {
   const login = useStore((s) => s.login);
+  const signup = useStore((s) => s.signup);
   const user = useStore((s) => s.user);
+  const sessionLoaded = useStore((s) => s.sessionLoaded);
   const navigate = useNavigate();
+  const [mode, setMode] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hydrated, setHydrated] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => setHydrated(true), []);
   useEffect(() => {
-    if (hydrated && user) navigate({ to: "/" });
-  }, [hydrated, user, navigate]);
+    if (sessionLoaded && user) navigate({ to: "/" });
+  }, [sessionLoaded, user, navigate]);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     if (!email || !password) {
       setError("Informe e-mail e senha.");
       return;
     }
     setLoading(true);
     try {
-      await login(email, password);
-      navigate({ to: "/" });
-    } catch {
-      setError("Não foi possível entrar.");
+      if (mode === "login") {
+        await login(email, password);
+        navigate({ to: "/" });
+      } else {
+        const { needsConfirmation } = await signup(email, password);
+        if (needsConfirmation) {
+          setNotice("Conta criada. Verifique seu e-mail para confirmar o acesso.");
+        } else {
+          navigate({ to: "/" });
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível entrar.");
     } finally {
       setLoading(false);
     }
@@ -49,7 +61,7 @@ function AuthPage() {
           <p className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">Nordic</p>
           <h1 className="mt-2 text-2xl font-medium tracking-tight">Desafio de 6 meses</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Entre para continuar a sua rotina.
+            {mode === "login" ? "Entre para continuar a sua rotina." : "Crie sua conta para começar."}
           </p>
         </div>
 
@@ -73,7 +85,7 @@ function AuthPage() {
             </label>
             <input
               type="password"
-              autoComplete="current-password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="mt-2 w-full border-b border-border bg-transparent py-2 text-base outline-none transition-colors focus:border-accent"
@@ -81,18 +93,27 @@ function AuthPage() {
             />
           </div>
           {error && <p className="text-xs text-destructive">{error}</p>}
+          {notice && <p className="text-xs text-muted-foreground">{notice}</p>}
           <button
             type="submit"
             disabled={loading}
             className="mt-6 w-full rounded-md bg-accent py-3 text-sm font-medium text-accent-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
           >
-            {loading ? "Entrando…" : "Entrar"}
+            {loading ? "Aguarde…" : mode === "login" ? "Entrar" : "Criar conta"}
           </button>
         </form>
 
-        <p className="mt-10 text-center text-[11px] text-muted-foreground">
-          Estrutura preparada para Supabase Auth.
-        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setMode((m) => (m === "login" ? "signup" : "login"));
+            setError(null);
+            setNotice(null);
+          }}
+          className="mt-10 w-full text-center text-[11px] text-muted-foreground underline-offset-2 hover:underline"
+        >
+          {mode === "login" ? "Não tem conta? Criar conta" : "Já tem conta? Entrar"}
+        </button>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { supabase } from "./supabaseClient";
 
 export type Todo = {
   id: string;
@@ -47,6 +48,33 @@ export type WorkoutEntry = {
   load: number;
 };
 
+export type WorkoutTemplate = {
+  id: string;
+  name: string;
+  exercises: string[]; // exercise names in order
+};
+
+export type MedicationEntry = {
+  id: string;
+  name: string;
+  dosage: string;
+  timesPerDay: number;
+};
+
+export type BioimpedanceReading = {
+  id: string;
+  date: string;
+  weight: number;
+  muscleKg: number;
+  fatPct: number;
+  fatKg: number;
+  waterPct?: number;
+  visceralFat?: number;
+  bmr?: number;
+  bmi?: number;
+  notes?: string;
+};
+
 export type MorningLog = {
   date: string;
   sleep?: string;
@@ -66,10 +94,28 @@ export type Targets = {
   goals5y: string;
 };
 
-export type User = { email: string };
+export type UserProfile = {
+  age?: number;
+  heightCm?: number;
+  sex?: "masculino" | "feminino";
+  weight?: number; // fallback if no weightLog
+};
+
+export type User = { id: string; email: string; forcePasswordChange: boolean };
+
+type SupabaseAuthUser = { id: string; email?: string | null; user_metadata?: Record<string, unknown> };
+
+function toUser(u: SupabaseAuthUser, fallbackEmail: string): User {
+  return {
+    id: u.id,
+    email: u.email ?? fallbackEmail,
+    forcePasswordChange: u.user_metadata?.force_password_change === true,
+  };
+}
 
 type State = {
   user: User | null;
+  sessionLoaded: boolean;
   todos: Todo[];
   habits: Habit[];
   morningChecklist: MorningItem[];
@@ -78,13 +124,15 @@ type State = {
   water: Record<string, number>; // date -> liters
   fastFood: string[]; // dates
   workouts: WorkoutEntry[];
+  workoutTemplates: WorkoutTemplate[];
   morning: Record<string, MorningLog>;
   weeklyPlan: Record<string, boolean>; // sunday-date -> done
   income: Record<string, { income: number; saved: number }>; // YYYY-MM
   targets: Targets;
 
   login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
+  signup: (email: string, password: string) => Promise<{ needsConfirmation: boolean }>;
+  logout: () => Promise<void>;
 
   toggleTodo: (id: string) => void;
   addTodo: (t: Omit<Todo, "id" | "done" | "paused">) => void;
@@ -113,11 +161,35 @@ type State = {
 
   addWorkout: (w: Omit<WorkoutEntry, "id">) => void;
   removeWorkout: (id: string) => void;
+  exerciseGifCache: Record<string, string>; // exercise name → gifUrl
+  cacheExerciseGif: (name: string, gifUrl: string) => void;
+
+  addWorkoutTemplate: (name: string, exercises: string[]) => void;
+  removeWorkoutTemplate: (id: string) => void;
+  updateWorkoutTemplate: (id: string, patch: Partial<Pick<WorkoutTemplate, "name" | "exercises">>) => void;
+
+  // health
+  weightLog: Record<string, number>;
+  medications: MedicationEntry[];
+  medicationLog: Record<string, Record<string, boolean[]>>;
+  bioimpedanceHistory: BioimpedanceReading[];
+  calorieGoal: number;
+
+  logWeight: (date: string, kg: number) => void;
+  toggleMedDose: (date: string, medId: string, doseIdx: number) => void;
+  addMedication: (m: Omit<MedicationEntry, "id">) => void;
+  removeMedication: (id: string) => void;
+  addBioReading: (r: Omit<BioimpedanceReading, "id">) => void;
+  removeBioReading: (id: string) => void;
+  setCalorieGoal: (kcal: number) => void;
 
   setWeeklyPlan: (sundayDate: string, done: boolean) => void;
   setIncome: (ym: string, income: number, saved: number) => void;
 
   updateTargets: (t: Partial<Targets>) => void;
+
+  profile: UserProfile;
+  updateProfile: (patch: Partial<UserProfile>) => void;
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -160,6 +232,7 @@ export const useStore = create<State>()(
   persist(
     (set) => ({
       user: null,
+      sessionLoaded: false,
       todos: defaultTodos,
       habits: defaultHabits,
       morningChecklist: defaultMorning,
@@ -168,16 +241,43 @@ export const useStore = create<State>()(
       water: {},
       fastFood: [],
       workouts: [],
+      workoutTemplates: [],
+      exerciseGifCache: {},
       morning: {},
       weeklyPlan: {},
       income: {},
       targets: defaultTargets,
+      weightLog: {},
+      medications: [],
+      medicationLog: {},
+      bioimpedanceHistory: [],
+      calorieGoal: 2000,
+      profile: {},
 
-      login: async (email) => {
-        await new Promise((r) => setTimeout(r, 250));
-        set({ user: { email } });
+      login: async (email, password) => {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw new Error(error.message);
+        const u = data.user;
+        if (!u) throw new Error("Não foi possível entrar.");
+        cloudReady = false;
+        set({ user: toUser(u, email) });
+        await pullCloudState(u.id);
       },
-      logout: () => set({ user: null }),
+      signup: async (email, password) => {
+        const { data, error } = await supabase.auth.signUp({ email, password });
+        if (error) throw new Error(error.message);
+        const u = data.user;
+        if (!u || !data.session) return { needsConfirmation: true };
+        cloudReady = false;
+        set({ user: toUser(u, email) });
+        await pullCloudState(u.id);
+        return { needsConfirmation: false };
+      },
+      logout: async () => {
+        await supabase.auth.signOut();
+        cloudReady = false;
+        set({ user: null });
+      },
 
       toggleTodo: (id) =>
         set((s) => ({ todos: s.todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)) })),
@@ -237,6 +337,37 @@ export const useStore = create<State>()(
 
       addWorkout: (w) => set((s) => ({ workouts: [...s.workouts, { ...w, id: uid() }] })),
       removeWorkout: (id) => set((s) => ({ workouts: s.workouts.filter((w) => w.id !== id) })),
+      cacheExerciseGif: (name, gifUrl) =>
+        set((s) => ({ exerciseGifCache: { ...s.exerciseGifCache, [name]: gifUrl } })),
+
+      addWorkoutTemplate: (name, exercises) =>
+        set((s) => ({ workoutTemplates: [...s.workoutTemplates, { id: uid(), name, exercises }] })),
+      removeWorkoutTemplate: (id) =>
+        set((s) => ({ workoutTemplates: s.workoutTemplates.filter((t) => t.id !== id) })),
+      updateWorkoutTemplate: (id, patch) =>
+        set((s) => ({
+          workoutTemplates: s.workoutTemplates.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        })),
+
+      logWeight: (date, kg) =>
+        set((s) => ({ weightLog: { ...s.weightLog, [date]: kg } })),
+      toggleMedDose: (date, medId, doseIdx) =>
+        set((s) => {
+          const dayLog = s.medicationLog[date] ?? {};
+          const doses = dayLog[medId] ?? Array(s.medications.find((m) => m.id === medId)?.timesPerDay ?? 1).fill(false);
+          const next = [...doses];
+          next[doseIdx] = !next[doseIdx];
+          return { medicationLog: { ...s.medicationLog, [date]: { ...dayLog, [medId]: next } } };
+        }),
+      addMedication: (m) =>
+        set((s) => ({ medications: [...s.medications, { ...m, id: uid() }] })),
+      removeMedication: (id) =>
+        set((s) => ({ medications: s.medications.filter((m) => m.id !== id) })),
+      addBioReading: (r) =>
+        set((s) => ({ bioimpedanceHistory: [...s.bioimpedanceHistory, { ...r, id: uid() }] })),
+      removeBioReading: (id) =>
+        set((s) => ({ bioimpedanceHistory: s.bioimpedanceHistory.filter((r) => r.id !== id) })),
+      setCalorieGoal: (kcal) => set({ calorieGoal: kcal }),
 
       setWeeklyPlan: (sundayDate, done) =>
         set((s) => ({ weeklyPlan: { ...s.weeklyPlan, [sundayDate]: done } })),
@@ -244,10 +375,122 @@ export const useStore = create<State>()(
         set((s) => ({ income: { ...s.income, [ym]: { income, saved } } })),
 
       updateTargets: (t) => set((s) => ({ targets: { ...s.targets, ...t } })),
+      updateProfile: (patch) => set((s) => ({ profile: { ...s.profile, ...patch } })),
     }),
     { name: "nordic-life-store" },
   ),
 );
+
+type CloudData = Pick<
+  State,
+  | "todos"
+  | "habits"
+  | "morningChecklist"
+  | "foodRules"
+  | "meals"
+  | "water"
+  | "fastFood"
+  | "workouts"
+  | "workoutTemplates"
+  | "morning"
+  | "weeklyPlan"
+  | "income"
+  | "targets"
+  | "weightLog"
+  | "medications"
+  | "medicationLog"
+  | "bioimpedanceHistory"
+  | "calorieGoal"
+  | "profile"
+>;
+
+let cloudReady = false;
+let pushTimer: ReturnType<typeof setTimeout> | null = null;
+let authInitialized = false;
+
+function pickCloudData(s: State): CloudData {
+  return {
+    todos: s.todos,
+    habits: s.habits,
+    morningChecklist: s.morningChecklist,
+    foodRules: s.foodRules,
+    meals: s.meals,
+    water: s.water,
+    fastFood: s.fastFood,
+    workouts: s.workouts,
+    workoutTemplates: s.workoutTemplates,
+    morning: s.morning,
+    weeklyPlan: s.weeklyPlan,
+    income: s.income,
+    targets: s.targets,
+    weightLog: s.weightLog,
+    medications: s.medications,
+    medicationLog: s.medicationLog,
+    bioimpedanceHistory: s.bioimpedanceHistory,
+    calorieGoal: s.calorieGoal,
+    profile: s.profile,
+  };
+}
+
+async function pushCloudState(userId: string, s: State) {
+  const { error } = await supabase.from("app_state").upsert({
+    user_id: userId,
+    data: pickCloudData(s),
+    updated_at: new Date().toISOString(),
+  });
+  if (error) console.error(error);
+}
+
+async function pullCloudState(userId: string) {
+  const { data, error } = await supabase
+    .from("app_state")
+    .select("data")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) {
+    console.error(error);
+    cloudReady = true;
+    return;
+  }
+  if (data?.data) {
+    useStore.setState(data.data as Partial<State>);
+  } else {
+    await pushCloudState(userId, useStore.getState());
+  }
+  cloudReady = true;
+}
+
+useStore.subscribe((state) => {
+  if (!cloudReady || !state.user) return;
+  const userId = state.user.id;
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    pushCloudState(userId, useStore.getState());
+  }, 800);
+});
+
+export async function initAuth() {
+  if (authInitialized) return;
+  authInitialized = true;
+
+  const { data } = await supabase.auth.getSession();
+  const sessionUser = data.session?.user;
+  if (sessionUser) {
+    useStore.setState({ user: toUser(sessionUser, sessionUser.email ?? "") });
+    await pullCloudState(sessionUser.id);
+  }
+  useStore.setState({ sessionLoaded: true });
+
+  supabase.auth.onAuthStateChange((_event, session) => {
+    const su = session?.user;
+    if (su) {
+      useStore.setState({ user: toUser(su, su.email ?? "") });
+    } else {
+      cloudReady = false;
+      useStore.setState({ user: null });
+    }
+  });
+}
 
 export const todayKey = () => new Date().toISOString().slice(0, 10);
 export const monthKey = () => new Date().toISOString().slice(0, 7);

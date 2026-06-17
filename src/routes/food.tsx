@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Plus, X, Droplet, Pizza } from "lucide-react";
+import { Plus, X, Droplet, Pizza, Sparkles, Loader2 } from "lucide-react";
 import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey } from "@/lib/store";
+import { estimateMacros, analyzeDiet } from "@/lib/groq";
 
 export const Route = createFileRoute("/food")({
   head: () => ({ meta: [{ title: "Alimentação — Nordic" }] }),
@@ -11,10 +13,10 @@ export const Route = createFileRoute("/food")({
 
 function FoodPage() {
   const date = todayKey();
-  const meals = useStore((s) => s.meals.filter((m) => m.date === date));
+  const meals = useStore(useShallow((s) => s.meals.filter((m) => m.date === date)));
   const water = useStore((s) => s.water[date] ?? 0);
   const fastFood = useStore((s) => s.fastFood);
-  const rules = useStore((s) => s.foodRules.filter((r) => !r.paused));
+  const rules = useStore(useShallow((s) => s.foodRules.filter((r) => !r.paused)));
   const targets = useStore((s) => s.targets);
   const addMeal = useStore((s) => s.addMeal);
   const removeMeal = useStore((s) => s.removeMeal);
@@ -22,6 +24,10 @@ function FoodPage() {
   const logFF = useStore((s) => s.logFastFood);
 
   const [form, setForm] = useState({ name: "", calories: "", protein: "", carbs: "", fat: "" });
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [analysis, setAnalysis] = useState<string | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
 
   const totals = meals.reduce(
     (acc, m) => ({
@@ -38,6 +44,40 @@ function FoodPage() {
     ? Math.floor((Date.now() - new Date(lastFF).getTime()) / 86400000)
     : null;
   const ffAlert = daysSinceFF !== null && daysSinceFF < targets.fastFoodEveryNDays;
+
+  const handleAiMacros = async () => {
+    if (!form.name.trim()) return;
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const result = await estimateMacros(form.name.trim());
+      setForm((f) => ({
+        ...f,
+        calories: String(result.calories),
+        protein: String(result.protein),
+        carbs: String(result.carbs),
+        fat: String(result.fat),
+      }));
+    } catch {
+      setAiError("Não foi possível estimar. Preencha manualmente.");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleAnalysis = async () => {
+    if (meals.length === 0) return;
+    setAnalysisLoading(true);
+    setAnalysis(null);
+    try {
+      const text = await analyzeDiet(meals, totals);
+      setAnalysis(text);
+    } catch {
+      setAnalysis("Não foi possível gerar a análise agora.");
+    } finally {
+      setAnalysisLoading(false);
+    }
+  };
 
   return (
     <AppShell title="Alimentação">
@@ -56,6 +96,35 @@ function FoodPage() {
               </div>
             ))}
           </div>
+
+          {meals.length > 0 && (
+            <div className="mt-4 border-t border-border pt-4">
+              {analysis ? (
+                <div className="space-y-2">
+                  <p className="text-xs leading-relaxed text-muted-foreground">{analysis}</p>
+                  <button
+                    onClick={() => setAnalysis(null)}
+                    className="text-[10px] uppercase tracking-wider text-muted-foreground underline-offset-2 hover:underline"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={handleAnalysis}
+                  disabled={analysisLoading}
+                  className="flex w-full items-center justify-center gap-1.5 text-[11px] uppercase tracking-wider text-accent disabled:opacity-60"
+                >
+                  {analysisLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {analysisLoading ? "Analisando…" : "Análise nutricional IA"}
+                </button>
+              )}
+            </div>
+          )}
         </Card>
       </Section>
 
@@ -87,15 +156,35 @@ function FoodPage() {
                 fat: Number(form.fat) || 0,
               });
               setForm({ name: "", calories: "", protein: "", carbs: "", fat: "" });
+              setAiError(null);
             }}
             className="space-y-3"
           >
-            <input
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="Nome da refeição"
-              className="w-full border-b border-border bg-transparent py-1 text-sm outline-none focus:border-accent"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="Nome da refeição"
+                className="flex-1 border-b border-border bg-transparent py-1 text-sm outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                onClick={handleAiMacros}
+                disabled={aiLoading || !form.name.trim()}
+                title="Estimar macros com IA"
+                className="flex shrink-0 items-center gap-1 rounded-md border border-accent px-2 py-1 text-[10px] uppercase tracking-wider text-accent disabled:opacity-40"
+              >
+                {aiLoading ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3 w-3" />
+                )}
+                IA
+              </button>
+            </div>
+
+            {aiError && <p className="text-[11px] text-destructive">{aiError}</p>}
+
             <div className="grid grid-cols-4 gap-2">
               {(["calories", "protein", "carbs", "fat"] as const).map((k) => (
                 <input
