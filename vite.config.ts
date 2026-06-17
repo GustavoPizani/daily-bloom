@@ -15,6 +15,8 @@ export default defineConfig({
     // nitro/vite builds from this
     server: { entry: "server" },
   },
+  // Force the nitro deploy plugin for Vercel (skipped outside Lovable context by default)
+  nitro: { preset: "vercel" },
   vite: {
     server: {
       proxy: {
