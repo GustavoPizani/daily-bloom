@@ -313,6 +313,16 @@ var LogOut = createLucideIcon("log-out", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Minus = createLucideIcon("minus", [["path", {
+	d: "M5 12h14",
+	key: "1ays0h"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Pause = createLucideIcon("pause", [["rect", {
 	x: "14",
 	y: "3",
@@ -622,6 +632,32 @@ var Trash2 = createLucideIcon("trash-2", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var TrendingDown = createLucideIcon("trending-down", [["path", {
+	d: "M16 17h6v-6",
+	key: "t6n2it"
+}], ["path", {
+	d: "m22 17-8.5-8.5-5 5L2 7",
+	key: "x473p"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var TrendingUp = createLucideIcon("trending-up", [["path", {
+	d: "M16 7h6v6",
+	key: "box55l"
+}], ["path", {
+	d: "m22 7-8.5 8.5-5-5L2 17",
+	key: "1t1m79"
+}]]);
+/**
+* @license lucide-react v0.575.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var User = createLucideIcon("user", [["path", {
 	d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
 	key: "975kel"
@@ -665,4 +701,4 @@ var X = createLucideIcon("x", [["path", {
 	key: "d8bk6v"
 }]]);
 //#endregion
-export { Droplets as C, ChevronLeft as D, CircleCheck as E, Check as O, Dumbbell as S, Copy as T, LogOut as _, Timer as a, Heart as b, Sun as c, Search as d, Plus as f, Pause as g, Pencil as h, Trash2 as i, Apple as k, Sparkles as l, Pizza as m, Utensils as n, Target as o, Play as p, User as r, Sunrise as s, X as t, Settings as u, LoaderCircle as v, Droplet as w, FileText as x, House as y };
+export { ChevronLeft as A, Heart as C, Droplet as D, Droplets as E, Apple as M, Copy as O, House as S, Dumbbell as T, Pencil as _, TrendingDown as a, LogOut as b, Target as c, Sparkles as d, Settings as f, Pizza as g, Play as h, TrendingUp as i, Check as j, CircleCheck as k, Sunrise as l, Plus as m, Utensils as n, Trash2 as o, Search as p, User as r, Timer as s, X as t, Sun as u, Pause as v, FileText as w, LoaderCircle as x, Minus as y };

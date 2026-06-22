@@ -857,6 +857,8 @@ function ExerciseLibrary({
 
   const [view, setView] = useState<"groups" | "exercises">("groups");
   const [activeBodyPart, setActiveBodyPart] = useState<string | null>(null);
+  const [loadedExercises, setLoadedExercises] = useState<FreeExercise[]>([]);
+  const [loading, setLoading] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [selected, setSelected] = useState<Map<string, FreeExercise>>(new Map());
   const [query, setQuery] = useState("");
@@ -875,8 +877,12 @@ function ExerciseLibrary({
     setActiveBodyPart(bodyPartId);
     setQuery("");
     setView("exercises");
+    setLoading(true);
 
-    const exercises = getExercisesByBodyPart(bodyPartId);
+    const exercises = await getExercisesByBodyPart(bodyPartId);
+    setLoadedExercises(exercises);
+    setLoading(false);
+
     const uncached = exercises.map((e) => e.name).filter((n) => !persistedNames[n]);
     if (uncached.length > 0) {
       setTranslating(true);
@@ -900,21 +906,19 @@ function ExerciseLibrary({
     });
 
   const listExercises = useMemo(() => {
-    const exercises = activeBodyPart ? getExercisesByBodyPart(activeBodyPart) : [];
-    if (!query.trim()) return exercises;
+    if (!query.trim()) return loadedExercises;
     const q = query.toLowerCase();
-    return exercises.filter((e) => {
+    return loadedExercises.filter((e) => {
       const ptName = nameMap[e.name] ?? translateExerciseName(e.name);
       return e.name.toLowerCase().includes(q) || ptName.toLowerCase().includes(q);
     });
-  }, [activeBodyPart, query, nameMap]);
+  }, [loadedExercises, query, nameMap]);
 
   const groups = BODY_PARTS.map((bp) => ({
     id: bp.id,
     name: bp.label,
     color: bp.color,
     count: Array.from(selected.values()).filter((e) => getBodyPartForExercise(e) === bp.id).length,
-    exerciseCount: getExercisesByBodyPart(bp.id).length,
   }));
 
   return (
@@ -984,7 +988,7 @@ function ExerciseLibrary({
                   <div className="relative p-4">
                     <p className="text-xl font-bold text-white">{group.name}</p>
                     <p className="mt-1 text-[11px] text-white/50">
-                      {group.exerciseCount} exercícios
+                      Exercicios
                     </p>
                     {group.count > 0 && (
                       <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5">
@@ -997,6 +1001,11 @@ function ExerciseLibrary({
                   </div>
                 </button>
               ))}
+            </div>
+          ) : loading ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground">
+              <Loader2 className="h-6 w-6 animate-spin text-accent" />
+              <p className="text-sm">Carregando exercicios...</p>
             </div>
           ) : (
             <div className="divide-y divide-border/50">

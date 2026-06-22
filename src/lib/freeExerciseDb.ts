@@ -1,5 +1,3 @@
-import rawExercises from "@/data/freeExercises.json";
-
 const IMG_BASE =
   "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/";
 
@@ -30,18 +28,31 @@ export const BODY_PARTS: BodyPartGroup[] = [
   { id: "legs", label: "Pernas", color: "#1e3050", muscles: ["quadriceps", "hamstrings", "glutes", "adductors", "abductors"] },
   { id: "calves", label: "Panturrilha", color: "#162a44", muscles: ["calves"] },
   { id: "shoulders", label: "Ombros", color: "#1c3352", muscles: ["shoulders", "traps"] },
-  { id: "arms", label: "Braços", color: "#162b44", muscles: ["biceps", "triceps", "forearms"] },
+  { id: "arms", label: "Bracos", color: "#162b44", muscles: ["biceps", "triceps", "forearms"] },
   { id: "core", label: "Core", color: "#152638", muscles: ["abdominals"] },
-  { id: "neck", label: "Pescoço", color: "#16253a", muscles: ["neck"] },
+  { id: "neck", label: "Pescoco", color: "#16253a", muscles: ["neck"] },
 ];
 
 const muscleToBodyPart = new Map<string, string>();
 BODY_PARTS.forEach((bp) => bp.muscles.forEach((m) => muscleToBodyPart.set(m, bp.id)));
 
-const exercises: FreeExercise[] = (rawExercises as FreeExercise[]).map((e) => ({
-  ...e,
-  id: e.id ?? e.name.replace(/[^a-zA-Z0-9]+/g, "_"),
-}));
+let _exercises: FreeExercise[] | null = null;
+let _loadPromise: Promise<FreeExercise[]> | null = null;
+
+async function loadExercises(): Promise<FreeExercise[]> {
+  if (_exercises) return _exercises;
+  if (_loadPromise) return _loadPromise;
+  _loadPromise = fetch("/freeExercises.json")
+    .then((r) => r.json())
+    .then((data: FreeExercise[]) => {
+      _exercises = data.map((e) => ({
+        ...e,
+        id: e.id ?? e.name.replace(/[^a-zA-Z0-9]+/g, "_"),
+      }));
+      return _exercises;
+    });
+  return _loadPromise;
+}
 
 export function getImageUrl(imagePath: string): string {
   return `${IMG_BASE}${imagePath}`;
@@ -56,12 +67,8 @@ export function getBodyPartForExercise(exercise: FreeExercise): string {
   return muscleToBodyPart.get(primary) ?? "core";
 }
 
-export function getBodyPartColor(exercise: FreeExercise): string {
-  const bpId = getBodyPartForExercise(exercise);
-  return BODY_PARTS.find((bp) => bp.id === bpId)?.color ?? "#152638";
-}
-
-export function getExercisesByBodyPart(bodyPartId: string): FreeExercise[] {
+export async function getExercisesByBodyPart(bodyPartId: string): Promise<FreeExercise[]> {
+  const exercises = await loadExercises();
   const bp = BODY_PARTS.find((b) => b.id === bodyPartId);
   if (!bp) return [];
   return exercises.filter((e) =>
@@ -69,21 +76,11 @@ export function getExercisesByBodyPart(bodyPartId: string): FreeExercise[] {
   );
 }
 
-export function searchExercises(query: string): FreeExercise[] {
-  if (query.trim().length < 2) return [];
-  const q = query.toLowerCase();
-  return exercises.filter(
-    (e) =>
-      e.name.toLowerCase().includes(q) ||
-      e.primaryMuscles.some((m) => m.toLowerCase().includes(q)) ||
-      e.equipment.toLowerCase().includes(q),
-  );
-}
-
-export function findExerciseByName(name: string): FreeExercise | undefined {
-  return exercises.find((e) => e.name === name);
-}
-
-export function getAllExercises(): FreeExercise[] {
-  return exercises;
+export async function getExerciseCount(bodyPartId: string): Promise<number> {
+  const exercises = await loadExercises();
+  const bp = BODY_PARTS.find((b) => b.id === bodyPartId);
+  if (!bp) return 0;
+  return exercises.filter((e) =>
+    e.primaryMuscles.some((m) => bp.muscles.includes(m)),
+  ).length;
 }

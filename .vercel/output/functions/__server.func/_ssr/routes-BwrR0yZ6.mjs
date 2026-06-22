@@ -1,151 +1,298 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { n as require_jsx_runtime, r as require_react } from "../_libs/react+tanstack__react-query.mjs";
-import { i as monthKey, o as todayKey, r as isSunday, s as useStore, t as currentSundayKey } from "./store-DdJzMpk5.mjs";
-import { C as Droplets, O as Check, S as Dumbbell, c as Sun, f as Plus, l as Sparkles, n as Utensils, o as Target, p as Play, t as X, v as LoaderCircle } from "../_libs/lucide-react.mjs";
-import { n as Card, r as Section, t as AppShell } from "./AppShell-CvAYlUvv.mjs";
+import { i as monthKey, o as todayKey, r as isSunday, s as useStore, t as currentSundayKey } from "./store-DF1ZDt8K.mjs";
+import { E as Droplets, T as Dumbbell, a as TrendingDown, c as Target, d as Sparkles, h as Play, i as TrendingUp, j as Check, m as Plus, n as Utensils, t as X, u as Sun, x as LoaderCircle, y as Minus } from "../_libs/lucide-react.mjs";
+import { n as Card, r as Section, t as AppShell } from "./AppShell-DdKLX6Tl.mjs";
 import { n as coachHealth } from "./groq-CTwOjHtr.mjs";
-import { a as CartesianGrid, c as Legend, i as Line, n as YAxis, o as ResponsiveContainer, r as XAxis, s as Tooltip, t as LineChart } from "../_libs/recharts+[...].mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/routes-B87gBR6H.js
+import { a as ReferenceLine, i as Line, n as YAxis, o as ResponsiveContainer, r as XAxis, t as LineChart } from "../_libs/recharts+[...].mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/routes-BwrR0yZ6.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
+var METRICS = [
+	{
+		key: "weight",
+		label: "Peso",
+		unit: "kg",
+		color: "#6366f1",
+		decimals: 1
+	},
+	{
+		key: "muscleKg",
+		label: "Músculo",
+		unit: "kg",
+		color: "#10b981",
+		decimals: 1
+	},
+	{
+		key: "fatPct",
+		label: "Gordura",
+		unit: "%",
+		color: "#f43f5e",
+		decimals: 1
+	}
+];
 function HealthDashboard() {
 	const bioHistory = useStore((s) => s.bioimpedanceHistory);
 	const meals = useStore((s) => s.meals);
 	const workouts = useStore((s) => s.workouts);
+	const [activeMetric, setActiveMetric] = (0, import_react.useState)("weight");
 	const bioData = (0, import_react.useMemo)(() => {
 		return [...bioHistory].sort((a, b) => a.date.localeCompare(b.date));
 	}, [bioHistory]);
+	const latest = bioData[bioData.length - 1];
+	const previous = bioData.length >= 2 ? bioData[bioData.length - 2] : null;
+	const activeConfig = METRICS.find((m) => m.key === activeMetric);
+	const chartData = (0, import_react.useMemo)(() => {
+		return bioData.map((entry) => ({
+			date: entry.date,
+			value: entry[activeMetric]
+		}));
+	}, [bioData, activeMetric]);
+	const domain = (0, import_react.useMemo)(() => {
+		if (chartData.length === 0) return [0, 100];
+		const values = chartData.map((d) => d.value).filter((v) => v != null);
+		const min = Math.min(...values);
+		const max = Math.max(...values);
+		const pad = Math.max((max - min) * .15, 1);
+		return [Math.floor(min - pad), Math.ceil(max + pad)];
+	}, [chartData]);
+	const fatLossPrediction = (0, import_react.useMemo)(() => {
+		if (bioData.length === 0) return null;
+		const latestBio = bioData[bioData.length - 1];
+		if (!latestBio.bmr) return null;
+		const today = /* @__PURE__ */ new Date();
+		const last7Days = Array.from({ length: 7 }, (_, i) => {
+			const d = new Date(today);
+			d.setDate(d.getDate() - i);
+			return d.toISOString().slice(0, 10);
+		});
+		const recentMeals = meals.filter((m) => last7Days.includes(m.date));
+		if (recentMeals.length === 0) return null;
+		const daysWithMeals = new Set(recentMeals.map((m) => m.date)).size;
+		const avgCalories = recentMeals.reduce((acc, m) => acc + m.calories, 0) / daysWithMeals;
+		const recentWorkouts = workouts.filter((w) => last7Days.includes(w.date));
+		const workoutDays = new Set(recentWorkouts.map((w) => w.date)).size;
+		let activityFactor = 1.2;
+		if (workoutDays >= 5) activityFactor = 1.55;
+		else if (workoutDays >= 3) activityFactor = 1.375;
+		const deficit = latestBio.bmr * activityFactor - avgCalories;
+		if (deficit <= 0) return null;
+		const weeklyFatLossKg = deficit * 7 / 7700;
+		return {
+			deficit: Math.round(deficit),
+			weeklyKg: weeklyFatLossKg,
+			workoutDays,
+			avgCalories: Math.round(avgCalories)
+		};
+	}, [
+		bioData,
+		meals,
+		workouts
+	]);
+	if (bioData.length === 0) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
+		title: "Evolucao corporal",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+			className: "py-4 text-center text-sm text-muted-foreground",
+			children: "Adicione dados de bioimpedancia na aba Saude para acompanhar sua evolucao."
+		}) })
+	});
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "flex flex-col gap-6",
-		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
-			title: "🔮 Previsão de Perda de Gordura",
-			children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-				className: "text-muted-foreground leading-relaxed whitespace-pre-line",
-				children: (0, import_react.useMemo)(() => {
-					if (bioData.length === 0) return "Adicione dados de bioimpedância para gerar uma previsão.";
-					const latestBio = bioData[bioData.length - 1];
-					if (!latestBio.bmr) return "Sua última bioimpedância não possui TMB (Taxa Metabólica Basal) registrada.";
-					const today = /* @__PURE__ */ new Date();
-					const last7Days = Array.from({ length: 7 }, (_, i) => {
-						const d = new Date(today);
-						d.setDate(d.getDate() - i);
-						return d.toISOString().slice(0, 10);
-					});
-					const recentMeals = meals.filter((m) => last7Days.includes(m.date));
-					const totalCalories = recentMeals.reduce((acc, m) => acc + m.calories, 0);
-					const avgCalories = recentMeals.length > 0 ? totalCalories / 7 : latestBio.bmr;
-					const recentWorkouts = workouts.filter((w) => last7Days.includes(w.date));
-					const workoutDays = new Set(recentWorkouts.map((w) => w.date)).size;
-					let activityFactor = 1.2;
-					if (workoutDays >= 5) activityFactor = 1.55;
-					else if (workoutDays >= 3) activityFactor = 1.375;
-					const deficit = latestBio.bmr * activityFactor - avgCalories;
-					if (deficit <= 0) return "Você está em superávit ou manutenção calórica. Não há previsão de perda de gordura no momento.";
-					const weeklyFatLossKg = deficit * 7 / 7700;
-					return `Com base nos seus treinos (${workoutDays} dias/semana) e na sua alimentação recente (média de ${Math.round(avgCalories)} kcal/dia), seu déficit calórico estimado é de ${Math.round(deficit)} kcal/dia.
-    Você deve perder cerca de ${weeklyFatLossKg.toFixed(2)} kg de gordura por semana.`;
-				}, [
-					bioData,
-					meals,
-					workouts
-				])
-			}) })
-		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
-			title: "📈 Evolução Corporal",
-			children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
-				className: "h-96 p-6",
-				children: bioData.length >= 2 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ResponsiveContainer, {
-					width: "100%",
-					height: "100%",
-					className: "-ml-6",
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(LineChart, {
-						data: bioData,
-						margin: {
-							top: 5,
-							right: 30,
-							bottom: 5,
-							left: 0
-						},
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CartesianGrid, {
-								strokeDasharray: "3 3",
-								vertical: false,
-								stroke: "hsl(var(--border))"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(XAxis, {
-								dataKey: "date",
-								tick: {
-									fill: "hsl(var(--muted-foreground))",
-									fontSize: 12
-								},
-								tickLine: { stroke: "hsl(var(--muted-foreground))" },
-								axisLine: { stroke: "hsl(var(--border))" },
-								tickFormatter: (val) => {
-									const [y, m, d] = val.split("-");
-									return `${d}/${m}`;
-								}
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(YAxis, {
-								yAxisId: "left",
-								tick: {
-									fill: "hsl(var(--muted-foreground))",
-									fontSize: 12
-								},
-								tickLine: { stroke: "hsl(var(--muted-foreground))" },
-								axisLine: { stroke: "hsl(var(--border))" },
-								unit: "kg"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(YAxis, {
-								yAxisId: "right",
-								orientation: "right",
-								tick: {
-									fill: "hsl(var(--muted-foreground))",
-									fontSize: 12
-								},
-								tickLine: { stroke: "hsl(var(--muted-foreground))" },
-								axisLine: { stroke: "hsl(var(--border))" },
-								unit: "%"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Tooltip, { contentStyle: {
-								borderRadius: "var(--radius)",
-								borderColor: "hsl(var(--border))",
-								backgroundColor: "hsl(var(--background))"
-							} }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Legend, { wrapperStyle: { paddingTop: "20px" } }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Line, {
-								yAxisId: "left",
-								type: "monotone",
-								dataKey: "weight",
-								name: "Peso",
-								stroke: "#6366f1",
-								strokeWidth: 2,
-								activeDot: { r: 6 }
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Line, {
-								yAxisId: "left",
-								type: "monotone",
-								dataKey: "muscleKg",
-								name: "Massa Muscular",
-								stroke: "#10b981",
-								strokeWidth: 2
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Line, {
-								yAxisId: "right",
-								type: "monotone",
-								dataKey: "fatPct",
-								name: "Gordura",
-								stroke: "#f43f5e",
-								strokeWidth: 2
-							})
-						]
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
+				title: "Composicao corporal",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "grid grid-cols-3 gap-2",
+					children: METRICS.map((m) => {
+						const val = latest?.[m.key];
+						const prev = previous?.[m.key];
+						const delta = val != null && prev != null ? val - prev : null;
+						const isGood = m.key === "weight" || m.key === "fatPct" ? (delta ?? 0) < 0 : (delta ?? 0) > 0;
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							onClick: () => setActiveMetric(m.key),
+							className: `rounded-xl border p-3 text-left transition-colors ${activeMetric === m.key ? "border-accent/50 bg-accent/5" : "border-border/60"}`,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-[10px] uppercase tracking-wider text-muted-foreground",
+									children: m.label
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "mt-1 text-lg font-semibold",
+									style: { color: m.color },
+									children: [val != null ? val.toFixed(m.decimals) : "—", /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-[10px] text-muted-foreground ml-0.5",
+										children: m.unit
+									})]
+								}),
+								delta != null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: `mt-1 flex items-center gap-0.5 text-[10px] ${isGood ? "text-emerald-400" : "text-rose-400"}`,
+									children: [
+										delta === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Minus, { className: "h-2.5 w-2.5" }) : delta < 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TrendingDown, { className: "h-2.5 w-2.5" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TrendingUp, { className: "h-2.5 w-2.5" }),
+										delta > 0 ? "+" : "",
+										delta.toFixed(m.decimals),
+										m.unit
+									]
+								})
+							]
+						}, m.key);
 					})
-				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "flex h-full items-center justify-center text-gray-400",
-					children: "Adicione pelo menos 2 registros de bioimpedância para visualizar o gráfico."
 				})
+			}),
+			bioData.length >= 2 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
+				title: `${activeConfig.label} ao longo do tempo`,
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, {
+					className: "p-3",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "h-48",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ResponsiveContainer, {
+							width: "100%",
+							height: "100%",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(LineChart, {
+								data: chartData,
+								margin: {
+									top: 8,
+									right: 8,
+									bottom: 0,
+									left: -20
+								},
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(XAxis, {
+										dataKey: "date",
+										tick: {
+											fill: "var(--color-muted-foreground)",
+											fontSize: 10
+										},
+										tickLine: false,
+										axisLine: false,
+										tickFormatter: (val) => {
+											const parts = val.split("-");
+											return `${parts[2]}/${parts[1]}`;
+										}
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(YAxis, {
+										domain,
+										tick: {
+											fill: "var(--color-muted-foreground)",
+											fontSize: 10
+										},
+										tickLine: false,
+										axisLine: false,
+										tickFormatter: (val) => `${val}`,
+										width: 40
+									}),
+									latest && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ReferenceLine, {
+										y: latest[activeMetric],
+										stroke: activeConfig.color,
+										strokeDasharray: "3 3",
+										strokeOpacity: .3
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Line, {
+										type: "monotone",
+										dataKey: "value",
+										stroke: activeConfig.color,
+										strokeWidth: 2.5,
+										dot: {
+											r: 4,
+											fill: activeConfig.color,
+											strokeWidth: 0
+										},
+										activeDot: {
+											r: 6,
+											fill: activeConfig.color,
+											stroke: "var(--color-background)",
+											strokeWidth: 2
+										}
+									})
+								]
+							})
+						})
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "mt-2 flex items-center justify-between px-1 text-[10px] text-muted-foreground",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [bioData.length, " registros"] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+							activeConfig.label,
+							": ",
+							(latest?.[activeMetric])?.toFixed(activeConfig.decimals) ?? "—",
+							activeConfig.unit
+						] })]
+					})]
+				})
+			}),
+			latest && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
+				title: "Detalhes do ultimo exame",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-2 gap-x-4 gap-y-3",
+					children: [
+						latest.fatKg != null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BioDetail, {
+							label: "Gordura",
+							value: `${latest.fatKg}kg`
+						}),
+						latest.bmr != null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BioDetail, {
+							label: "TMB",
+							value: `${latest.bmr}kcal`
+						}),
+						latest.visceralFat != null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BioDetail, {
+							label: "G. Visceral",
+							value: String(latest.visceralFat),
+							warn: latest.visceralFat > 12
+						}),
+						latest.bmi != null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BioDetail, {
+							label: "IMC",
+							value: String(latest.bmi)
+						}),
+						latest.waterPct != null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BioDetail, {
+							label: "Agua",
+							value: `${latest.waterPct}%`
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BioDetail, {
+							label: "Data",
+							value: formatDate(latest.date)
+						})
+					]
+				}) })
+			}),
+			fatLossPrediction && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
+				title: "Previsao de perda",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-2 gap-3",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-[10px] uppercase tracking-wider text-muted-foreground",
+						children: "Deficit diario"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+						className: "mt-0.5 text-lg font-semibold text-accent",
+						children: [fatLossPrediction.deficit, " kcal"]
+					})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-[10px] uppercase tracking-wider text-muted-foreground",
+						children: "Perda semanal"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+						className: "mt-0.5 text-lg font-semibold text-accent",
+						children: [fatLossPrediction.weeklyKg.toFixed(2), " kg"]
+					})] })]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+					className: "mt-3 text-xs text-muted-foreground border-t border-border/40 pt-3",
+					children: [
+						"Baseado em ",
+						fatLossPrediction.workoutDays,
+						" treinos/sem e ",
+						fatLossPrediction.avgCalories,
+						" kcal/dia de media."
+					]
+				})] })
 			})
-		})]
+		]
 	});
+}
+function BioDetail({ label, value, warn }) {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+		className: "text-[10px] uppercase tracking-wider text-muted-foreground",
+		children: label
+	}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+		className: `mt-0.5 text-sm font-medium ${warn ? "text-destructive" : ""}`,
+		children: value
+	})] });
+}
+function formatDate(date) {
+	const [, m, d] = date.split("-");
+	return `${d}/${m}`;
 }
 function Dashboard() {
 	const date = todayKey();

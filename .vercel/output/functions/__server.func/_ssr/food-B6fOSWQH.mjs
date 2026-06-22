@@ -1,11 +1,11 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { t as useShallow } from "../_libs/zustand.mjs";
 import { n as require_jsx_runtime, r as require_react } from "../_libs/react+tanstack__react-query.mjs";
-import { o as todayKey, s as useStore } from "./store-DdJzMpk5.mjs";
-import { f as Plus, l as Sparkles, m as Pizza, t as X, v as LoaderCircle, w as Droplet } from "../_libs/lucide-react.mjs";
-import { n as Card, r as Section, t as AppShell } from "./AppShell-CvAYlUvv.mjs";
+import { o as todayKey, s as useStore } from "./store-DF1ZDt8K.mjs";
+import { D as Droplet, d as Sparkles, g as Pizza, m as Plus, t as X, x as LoaderCircle } from "../_libs/lucide-react.mjs";
+import { n as Card, r as Section, t as AppShell } from "./AppShell-DdKLX6Tl.mjs";
 import { r as estimateMacros, t as analyzeDiet } from "./groq-CTwOjHtr.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/food-D0ELpfr3.js
+//#region node_modules/.nitro/vite/services/ssr/assets/food-B6fOSWQH.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 function FoodPage() {
@@ -231,47 +231,79 @@ function FoodPage() {
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
 				title: "Água",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "flex items-center justify-between",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center gap-2",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Droplet, {
-								className: "h-4 w-4 text-accent",
-								strokeWidth: 1.5
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "text-2xl font-medium",
-								children: [water.toFixed(1), "L"]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "text-xs text-muted-foreground",
-								children: [
-									"/ ",
-									targets.waterLiters,
-									"L"
-								]
-							})
-						]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex gap-1",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							onClick: () => addWater(date, -.25),
-							className: "rounded-md border border-border px-3 py-1.5 text-xs",
-							children: "−250ml"
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, { children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center justify-between",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Droplet, {
+									className: "h-4 w-4 text-accent",
+									strokeWidth: 1.5
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-2xl font-medium",
+									children: [water.toFixed(1), "L"]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-xs text-muted-foreground",
+									children: [
+										"/ ",
+										targets.waterLiters,
+										"L"
+									]
+								})
+							]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							onClick: () => addWater(date, .25),
-							className: "rounded-md border border-accent bg-accent px-3 py-1.5 text-xs text-accent-foreground",
-							children: "+250ml"
+							onClick: () => addWater(date, -.25),
+							className: "rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground",
+							children: "−250ml"
 						})]
-					})]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-					className: "mt-3 h-1 overflow-hidden rounded bg-muted",
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "h-full bg-accent transition-all",
-						style: { width: `${Math.min(100, water / targets.waterLiters * 100)}%` }
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "mt-3 h-1 overflow-hidden rounded bg-muted",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "h-full bg-accent transition-all",
+							style: { width: `${Math.min(100, water / targets.waterLiters * 100)}%` }
+						})
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+						className: "mt-3 flex gap-2 border-t border-border/40 pt-3",
+						onSubmit: (e) => {
+							e.preventDefault();
+							const input = e.currentTarget.elements.namedItem("waterMl");
+							const ml = parseInt(input.value);
+							if (!isNaN(ml) && ml > 0) {
+								addWater(date, ml / 1e3);
+								input.value = "";
+							}
+						},
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+							name: "waterMl",
+							type: "number",
+							inputMode: "numeric",
+							placeholder: "ml",
+							className: "flex-1 rounded-lg border border-border bg-transparent px-3 py-2 text-sm outline-none focus:border-accent placeholder:text-muted-foreground"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "submit",
+							className: "rounded-lg bg-accent px-4 py-2 text-xs font-medium text-accent-foreground",
+							children: "Adicionar"
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "mt-2 flex gap-1.5",
+						children: [
+							200,
+							300,
+							500,
+							750
+						].map((ml) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							onClick: () => addWater(date, ml / 1e3),
+							className: "flex-1 rounded-md border border-border/60 py-1.5 text-[11px] text-muted-foreground hover:border-accent/50 hover:text-foreground",
+							children: [ml, "ml"]
+						}, ml))
 					})
-				})] })
+				] })
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Section, {
 				title: "Fast food",

@@ -1,11 +1,11 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { n as require_jsx_runtime, r as require_react } from "../_libs/react+tanstack__react-query.mjs";
-import { o as todayKey, s as useStore } from "./store-DdJzMpk5.mjs";
-import { E as CircleCheck, f as Plus, i as Trash2, l as Sparkles, r as User, t as X, v as LoaderCircle, x as FileText } from "../_libs/lucide-react.mjs";
-import { n as Card, r as Section, t as AppShell } from "./AppShell-CvAYlUvv.mjs";
+import { o as todayKey, s as useStore } from "./store-DF1ZDt8K.mjs";
+import { d as Sparkles, k as CircleCheck, m as Plus, o as Trash2, r as User, t as X, w as FileText, x as LoaderCircle } from "../_libs/lucide-react.mjs";
+import { n as Card, r as Section, t as AppShell } from "./AppShell-DdKLX6Tl.mjs";
 import { i as parseBioimpedancePdf, n as coachHealth } from "./groq-CTwOjHtr.mjs";
 import { n as getDocument, t as GlobalWorkerOptions } from "../_libs/pdfjs-dist.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/health-CaBe2-dz.js
+//#region node_modules/.nitro/vite/services/ssr/assets/health-D55wbNIG.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).href;
@@ -60,6 +60,12 @@ function HealthPage() {
 	const trainedThisWeek = new Set(workouts.filter((w) => /* @__PURE__ */ new Date(w.date + "T00:00:00") >= weekStart).map((w) => w.date)).size;
 	const sortedBio = [...bioimpedanceHistory].sort((a, b) => b.date.localeCompare(a.date));
 	const latestBio = sortedBio[0];
+	(0, import_react.useEffect)(() => {
+		if (latestBio?.bmr && calorieGoal !== latestBio.bmr) {
+			setCalorieGoal(latestBio.bmr);
+			setCalorieGoalInput(String(latestBio.bmr));
+		}
+	}, [latestBio?.bmr]);
 	const calorieDiff = todayCalories - calorieGoal;
 	const calorieProgress = calorieGoal > 0 ? Math.min(todayCalories / calorieGoal * 100, 100) : 0;
 	const handleAiCoach = async () => {
@@ -218,9 +224,9 @@ function HealthPage() {
 				title: "Calorias",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-start justify-between",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 						className: "mb-1 text-[11px] uppercase tracking-wider text-muted-foreground",
-						children: "Meta diária"
+						children: ["Meta diária ", latestBio?.bmr ? "(TMB)" : ""]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "flex items-baseline gap-1.5",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {

@@ -1,6 +1,6 @@
 import { n as persist, r as create } from "../_libs/zustand.mjs";
 import { t as createClient } from "../_libs/supabase__supabase-js.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/store-DdJzMpk5.js
+//#region node_modules/.nitro/vite/services/ssr/assets/store-DF1ZDt8K.js
 var supabase = createClient("https://gqfvmtybhtzhwnrhcapm.supabase.co", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdxZnZtdHliaHR6aHducmhjYXBtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2MTc1OTIsImV4cCI6MjA5NzE5MzU5Mn0.eQ4jBLrSnXUvbMoU7F-6MY-P-j3wM7iGfY6WOCyR3Ro");
 function toUser(u, fallbackEmail) {
 	return {
@@ -283,10 +283,13 @@ var useStore = create()(persist((set) => ({
 		id: uid()
 	}] })),
 	removeMedication: (id) => set((s) => ({ medications: s.medications.filter((m) => m.id !== id) })),
-	addBioReading: (r) => set((s) => ({ bioimpedanceHistory: [...s.bioimpedanceHistory, {
-		...r,
-		id: uid()
-	}] })),
+	addBioReading: (r) => set((s) => ({
+		bioimpedanceHistory: [...s.bioimpedanceHistory, {
+			...r,
+			id: uid()
+		}],
+		...r.bmr ? { calorieGoal: r.bmr } : {}
+	})),
 	removeBioReading: (id) => set((s) => ({ bioimpedanceHistory: s.bioimpedanceHistory.filter((r) => r.id !== id) })),
 	setCalorieGoal: (kcal) => set({ calorieGoal: kcal }),
 	setWeeklyPlan: (sundayDate, done) => set((s) => ({ weeklyPlan: {

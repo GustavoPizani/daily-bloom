@@ -1,12 +1,12 @@
 import { i as __toESM } from "../_runtime.mjs";
 import { n as require_jsx_runtime, r as require_react, t as QueryClientProvider } from "../_libs/react+tanstack__react-query.mjs";
-import { n as initAuth } from "./store-DdJzMpk5.mjs";
+import { n as initAuth } from "./store-DF1ZDt8K.mjs";
 import { c as HeadContent, d as createRouter, f as Outlet, g as Link, h as createRootRouteWithContext, m as createFileRoute, p as lazyRouteComponent, s as Scripts, v as useRouter } from "../_libs/@tanstack/react-router+[...].mjs";
 import { t as QueryClient } from "../_libs/tanstack__query-core.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/router-ChfNdqmN.js
+//#region node_modules/.nitro/vite/services/ssr/assets/router-B2RnxN5v.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
-var styles_default = "/assets/styles-NDZtCdzF.css";
+var styles_default = "/assets/styles-BUXNs-eA.css";
 function reportLovableError(error, context = {}) {
 	if (typeof window === "undefined") return;
 	window.__lovableEvents?.captureException?.(error, {
@@ -171,34 +171,34 @@ function RootComponent() {
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Outlet, {})
 	});
 }
-var $$splitComponentImporter$6 = () => import("./workout-BbyyEYTI.mjs");
+var $$splitComponentImporter$6 = () => import("./workout-qzZTBb3x.mjs");
 var Route$6 = createFileRoute("/workout")({
 	head: () => ({ meta: [{ title: "Treinos — Nordic" }] }),
 	component: lazyRouteComponent($$splitComponentImporter$6, "component")
 });
-var $$splitComponentImporter$5 = () => import("./settings-BolEaMbR.mjs");
+var $$splitComponentImporter$5 = () => import("./settings-DyLtqNfy.mjs");
 var Route$5 = createFileRoute("/settings")({
 	head: () => ({ meta: [{ title: "Ajustes — Nordic" }] }),
 	component: lazyRouteComponent($$splitComponentImporter$5, "component")
 });
-var $$splitComponentImporter$4 = () => import("./morning-C4unVJWQ.mjs");
+var $$splitComponentImporter$4 = () => import("./morning-D40xjlFp.mjs");
 var Route$4 = createFileRoute("/morning")({
 	head: () => ({ meta: [{ title: "Rotina matinal — Nordic" }] }),
 	component: lazyRouteComponent($$splitComponentImporter$4, "component")
 });
-var $$splitComponentImporter$3 = () => import("./health-CaBe2-dz.mjs");
+var $$splitComponentImporter$3 = () => import("./health-D55wbNIG.mjs");
 var Route$3 = createFileRoute("/health")({
 	head: () => ({ meta: [{ title: "Saúde — Nordic" }] }),
 	component: lazyRouteComponent($$splitComponentImporter$3, "component")
 });
-var $$splitComponentImporter$2 = () => import("./food-D0ELpfr3.mjs");
+var $$splitComponentImporter$2 = () => import("./food-B6fOSWQH.mjs");
 var Route$2 = createFileRoute("/food")({
 	head: () => ({ meta: [{ title: "Alimentação — Nordic" }] }),
 	component: lazyRouteComponent($$splitComponentImporter$2, "component")
 });
-var $$splitComponentImporter$1 = () => import("./auth-BSTfrxfn.mjs");
+var $$splitComponentImporter$1 = () => import("./auth-Df9PaKCi.mjs");
 var Route$1 = createFileRoute("/auth")({ component: lazyRouteComponent($$splitComponentImporter$1, "component") });
-var $$splitComponentImporter = () => import("./routes-B87gBR6H.mjs");
+var $$splitComponentImporter = () => import("./routes-BwrR0yZ6.mjs");
 var Route = createFileRoute("/")({
 	head: () => ({ meta: [{ title: "Hoje — Nordic" }, {
 		name: "description",
