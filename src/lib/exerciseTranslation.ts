@@ -49,9 +49,9 @@ const WORD_MAP: [RegExp, string][] = [
   [/push.?up/gi, "Flexão de Braço"],
   [/sit.?up/gi, "Abdominal"],
   [/mountain climber/gi, "Escalador"],
-  [/wide grip/gi, "Pegada Aberta"],
-  [/close grip/gi, "Pegada Fechada"],
-  [/reverse grip/gi, "Pegada Inversa"],
+  [/wide.?grip/gi, "Pegada Aberta"],
+  [/close.?grip/gi, "Pegada Fechada"],
+  [/reverse.?grip/gi, "Pegada Inversa"],
   [/body weight/gi, "Peso Corporal"],
   [/leverage machine/gi, "Máquina de Alavanca"],
   [/smith machine/gi, "Smith Machine"],
@@ -85,6 +85,8 @@ const WORD_MAP: [RegExp, string][] = [
   [/\bkneeling\b/gi, "Ajoelhado"],
   [/\bassisted\b/gi, "Assistido"],
   [/\balternating\b/gi, "Alternado"],
+  [/\balternate\b/gi, "Alternado"],
+  [/\band\b/gi, "e"],
   [/\breverse\b/gi, "Inverso"],
   [/\boverhead\b/gi, "Acima da Cabeça"],
   [/\bunilateral\b/gi, "Unilateral"],
@@ -120,6 +122,11 @@ export function translateExerciseName(name: string): string {
   for (const [pattern, replacement] of WORD_MAP) {
     result = result.replace(pattern, replacement);
   }
-  // Capitalize first letter of each word
-  return result.replace(/\b([a-záàâãéèêíïóôõöúüç])/gi, (c) => c.toUpperCase());
+  // Capitalize only the first character of each whitespace-separated word
+  // (avoids false boundaries inside accented words like "Elevação")
+  return result
+    .split(/\s+/)
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(" ")
+    .trim();
 }

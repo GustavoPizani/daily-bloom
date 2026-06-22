@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo, type ReactNode } from "react";
-import { Check, Plus, X, Sparkles, Loader2, TrendingUp, Droplets, Utensils, Dumbbell, Sun, Target } from "lucide-react";
+import { Check, Plus, X, Sparkles, Loader2, TrendingUp, Droplets, Utensils, Dumbbell, Sun, Target, Play } from "lucide-react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey, monthKey, isSunday, currentSundayKey } from "@/lib/store";
 import { HealthDashboard } from "@/components/HealthDashboard";
@@ -31,6 +31,8 @@ function Dashboard() {
   const targets        = useStore((s) => s.targets);
   const income       = useStore((s) => s.income[ym]);
   const weeklyPlan   = useStore((s) => s.weeklyPlan[sundayKey] ?? false);
+  const challengeStartDate = useStore((s) => s.challengeStartDate);
+  const setChallengeStartDate = useStore((s) => s.setChallengeStartDate);
   const meals        = useStore((s) => s.meals);
   const water        = useStore((s) => s.water);
   const workouts     = useStore((s) => s.workouts);
@@ -45,7 +47,6 @@ function Dashboard() {
   const toggleHabit  = useStore((s) => s.toggleHabit);
   const setIncome    = useStore((s) => s.setIncome);
   const setWeeklyPlan = useStore((s) => s.setWeeklyPlan);
-  const updateTargets = useStore((s) => s.updateTargets);
 
   const [newTodo, setNewTodo]   = useState("");
   const [activeTab, setActiveTab] = useState<"hoje" | "acompanhamento">("hoje");
@@ -57,6 +58,15 @@ function Dashboard() {
   const incomeValue = income?.income ?? 0;
   const savedValue  = income?.saved ?? 0;
   const targetSave  = Math.round((incomeValue * targets.incomeSavePct) / 100);
+
+  const challengeDays = useMemo(() => {
+    if (!challengeStartDate) return null;
+    const start = new Date(challengeStartDate + "T00:00:00");
+    const now = new Date(); now.setHours(0,0,0,0);
+    const elapsed = Math.floor((now.getTime() - start.getTime()) / 86400000);
+    const total = 180;
+    return { elapsed: Math.max(0, elapsed), remaining: Math.max(0, total - elapsed), total };
+  }, [challengeStartDate]);
 
   // ── today metrics ──────────────────────────────────────────────────────────
   const todayMeals    = meals.filter((m) => m.date === date);
@@ -127,20 +137,44 @@ function Dashboard() {
   return (
     <AppShell title="Hoje">
       {/* Date header */}
-      <div className="mb-6">
-        <p className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-          {new Date().toLocaleDateString("pt-BR", { weekday: "long" })}
-        </p>
-        <h2 className="mt-1 text-3xl font-medium tracking-tight">
-          {new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "long" })}
-        </h2>
-        <div className="mt-4 flex items-center gap-3">
+      <div className="mb-5">
+        <div className="flex items-baseline justify-between">
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+              {new Date().toLocaleDateString("pt-BR", { weekday: "long" })}
+            </p>
+            <h2 className="text-2xl font-medium tracking-tight">
+              {new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "long" })}
+            </h2>
+          </div>
+          {challengeDays ? (
+            <div className="text-right">
+              <p className="text-2xl font-medium text-accent">{challengeDays.remaining}</p>
+              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">dias restantes</p>
+            </div>
+          ) : (
+            <button
+              onClick={() => setChallengeStartDate(todayKey())}
+              className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-accent"
+            >
+              <Play className="h-3 w-3" />
+              Iniciar desafio
+            </button>
+          )}
+        </div>
+        {challengeDays && (
+          <div className="mt-2 flex items-center gap-2">
+            <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+              <div className="h-full bg-accent transition-all" style={{ width: `${(challengeDays.elapsed / challengeDays.total) * 100}%` }} />
+            </div>
+            <span className="text-[10px] text-muted-foreground shrink-0">dia {challengeDays.elapsed}/180</span>
+          </div>
+        )}
+        <div className="mt-2 flex items-center gap-2">
           <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
             <div className="h-full bg-accent transition-all" style={{ width: `${progress}%` }} />
           </div>
-          <span className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground shrink-0">
-            {progress}% to-dos
-          </span>
+          <span className="text-[10px] text-muted-foreground shrink-0">{progress}% to-dos</span>
         </div>
       </div>
 
@@ -218,45 +252,6 @@ function Dashboard() {
             })}
           </Section>
 
-          {/* Finances */}
-          <Section title={`Finanças — ${ym}`}>
-            <Card>
-              <div className="grid grid-cols-2 gap-4">
-                <label className="block">
-                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Renda</span>
-                  <input type="number" value={incomeValue || ""} onChange={(e) => setIncome(ym, Number(e.target.value), savedValue)} className="mt-1 w-full border-b border-border bg-transparent py-1 text-sm outline-none focus:border-accent" placeholder="0" />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Guardado</span>
-                  <input type="number" value={savedValue || ""} onChange={(e) => setIncome(ym, incomeValue, Number(e.target.value))} className="mt-1 w-full border-b border-border bg-transparent py-1 text-sm outline-none focus:border-accent" placeholder="0" />
-                </label>
-              </div>
-              <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
-                <span>Meta {targets.incomeSavePct}% · R$ {targetSave}</span>
-                <span className={savedValue >= targetSave && targetSave > 0 ? "text-accent" : ""}>{incomeValue ? Math.round((savedValue / incomeValue) * 100) : 0}%</span>
-              </div>
-              <div className="mt-2 h-1 overflow-hidden rounded bg-muted">
-                <div className="h-full bg-accent transition-all" style={{ width: `${Math.min(100, incomeValue ? (savedValue / incomeValue) * 100 : 0)}%` }} />
-              </div>
-            </Card>
-          </Section>
-
-          {/* Long-term goals */}
-          <Section title="Planejamento de longo prazo">
-            <Card>
-              <div className="space-y-4">
-                {(["goals6m", "goals2y", "goals5y"] as const).map((key) => (
-                  <label key={key} className="block">
-                    <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                      {key === "goals6m" ? "Metas 6 meses" : key === "goals2y" ? "Metas 2 anos" : "Metas 5 anos"}
-                    </span>
-                    <textarea value={targets[key]} onChange={(e) => updateTargets({ [key]: e.target.value })} rows={2} className="mt-1 w-full resize-none border-b border-border bg-transparent py-1 text-sm outline-none focus:border-accent" placeholder="Escreva aqui…" />
-                  </label>
-                ))}
-              </div>
-            </Card>
-          </Section>
-
           {isSunday() && (
             <Section title="Domingo — planejar a semana">
               <Card className="flex items-center justify-between">
@@ -323,37 +318,31 @@ function Dashboard() {
             </Card>
           </Section>
 
-          {/* Body evolution chart */}
-          <HealthDashboard />
-
-          {/* Targets summary */}
-          <Section title="Metas do desafio">
+          {/* Finances */}
+          <Section title={`Finanças — ${ym}`}>
             <Card>
-              <div className="space-y-3">
-                {targets.goals6m && (
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground">6 meses</p>
-                    <p className="mt-0.5 text-sm">{targets.goals6m}</p>
-                  </div>
-                )}
-                {targets.goals2y && (
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground">2 anos</p>
-                    <p className="mt-0.5 text-sm">{targets.goals2y}</p>
-                  </div>
-                )}
-                {targets.goals5y && (
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground">5 anos</p>
-                    <p className="mt-0.5 text-sm">{targets.goals5y}</p>
-                  </div>
-                )}
-                {!targets.goals6m && !targets.goals2y && !targets.goals5y && (
-                  <p className="text-sm text-muted-foreground">Defina suas metas na aba Hoje.</p>
-                )}
+              <div className="grid grid-cols-2 gap-4">
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Renda</span>
+                  <input type="number" value={incomeValue || ""} onChange={(e) => setIncome(ym, Number(e.target.value), savedValue)} className="mt-1 w-full border-b border-border bg-transparent py-1 text-sm outline-none focus:border-accent" placeholder="0" />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Guardado</span>
+                  <input type="number" value={savedValue || ""} onChange={(e) => setIncome(ym, incomeValue, Number(e.target.value))} className="mt-1 w-full border-b border-border bg-transparent py-1 text-sm outline-none focus:border-accent" placeholder="0" />
+                </label>
+              </div>
+              <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+                <span>Meta {targets.incomeSavePct}% · R$ {targetSave}</span>
+                <span className={savedValue >= targetSave && targetSave > 0 ? "text-accent" : ""}>{incomeValue ? Math.round((savedValue / incomeValue) * 100) : 0}%</span>
+              </div>
+              <div className="mt-2 h-1 overflow-hidden rounded bg-muted">
+                <div className="h-full bg-accent transition-all" style={{ width: `${Math.min(100, incomeValue ? (savedValue / incomeValue) * 100 : 0)}%` }} />
               </div>
             </Card>
           </Section>
+
+          {/* Body evolution chart */}
+          <HealthDashboard />
         </>
       )}
     </AppShell>

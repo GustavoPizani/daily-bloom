@@ -68,15 +68,15 @@ export type BioimpedanceData = {
 };
 
 export async function parseBioimpedancePdf(pdfText: string): Promise<BioimpedanceData> {
-  const content = await chat([
+  const content = await chatWith(GROQ_MODEL_SMART, [
     {
       role: "system",
       content:
-        "Você é um especialista em extração de dados de exames médicos. Extraia com precisão os valores numéricos de exames de bioimpedância. Responda APENAS com JSON válido, sem markdown.",
+        "Você é um especialista em extração de dados de exames InBody e bioimpedância. Extraia com precisão os valores numéricos. Responda APENAS com JSON válido, sem markdown nem explicações.",
     },
     {
       role: "user",
-      content: `Extraia os dados de bioimpedância deste texto de exame:\n\n${pdfText}\n\nResponda exatamente neste formato JSON (use null para campos não encontrados):\n{"weight":null,"muscleKg":null,"fatPct":null,"fatKg":null,"waterPct":null,"visceralFat":null,"bmr":null,"bmi":null,"date":null}\n\nObs: muscleKg = massa magra ou massa muscular em kg; fatPct = percentual de gordura; visceralFat = gordura visceral (nível ou kg); bmr = taxa metabólica basal em kcal; date = data do exame em formato YYYY-MM-DD.`,
+      content: `Extraia os dados de bioimpedância deste texto de exame:\n\n${pdfText}\n\nResponda exatamente neste formato JSON (use null para campos não encontrados):\n{"weight":null,"muscleKg":null,"fatPct":null,"fatKg":null,"waterPct":null,"visceralFat":null,"bmr":null,"bmi":null,"date":null}\n\nRegras de extração:\n- weight = Peso total em kg\n- muscleKg = Massa Muscular Esquelética em kg (NÃO massa magra total, NÃO proteína)\n- fatPct = PGC (Percentual de Gordura Corporal)\n- fatKg = Massa de gordura em kg\n- waterPct = calcule (Água corporal total em L / Peso kg * 100), arredonde 1 casa\n- visceralFat = Nível de Gordura Visceral (número inteiro)\n- bmr = Taxa metabólica basal em kcal\n- bmi = IMC (Índice de Massa Corporal)\n- date = data do exame em formato YYYY-MM-DD`,
     },
   ]);
   const json = content.match(/\{[\s\S]*\}/)?.[0];
@@ -175,30 +175,64 @@ Responda APENAS neste formato JSON exato: {"range":"X-Ykcal","note":"justificati
   return JSON.parse(json) as CalorieResult;
 }
 
-// Module-level cache so we don't re-translate between renders
+// Session-level cache so we don't re-translate between renders
 const _translationCache: Record<string, string> = {};
 
 export async function translateExerciseNames(
   names: string[],
 ): Promise<Record<string, string>> {
+  if (names.length === 0) return {};
+
   const uncached = names.filter((n) => !_translationCache[n]);
+
   if (uncached.length > 0) {
-    const result = await chat([
-      {
-        role: "system",
-        content:
-          "Você é um especialista em musculação brasileiro. Traduza nomes de exercícios do inglês para o português usando os nomes reais e populares usados em academias do Brasil (ex: 'Barbell Bench Press' → 'Supino com Barra'). Responda APENAS com JSON válido no formato {\"original\":\"português\"}. Sem markdown, sem explicações.",
-      },
-      {
-        role: "user",
-        content: `Traduza:\n${uncached.map((n) => `- ${n}`).join("\n")}`,
-      },
-    ]);
-    const match = result.match(/\{[\s\S]*\}/)?.[0];
-    if (match) {
-      const parsed = JSON.parse(match) as Record<string, string>;
-      Object.assign(_translationCache, parsed);
+    // Send in batches of 30 to avoid token limits
+    const BATCH = 30;
+    for (let i = 0; i < uncached.length; i += BATCH) {
+      const batch = uncached.slice(i, i + BATCH);
+      const indexed = batch.map((n, idx) => `${idx + 1}|${n}`).join("\n");
+      try {
+        const result = await chatWith(GROQ_MODEL_SMART, [
+          {
+            role: "system",
+            content:
+              "Você é um especialista em musculação brasileira. Traduza nomes de exercícios do inglês para o português brasileiro usando a terminologia real de academias. " +
+              "Receba cada exercício no formato \"índice|nome_original\" e responda com JSON: {\"nome_original\": \"tradução_em_portugues\"}. " +
+              "Use o nome original EXATO como chave. Sem markdown, sem texto fora do JSON.",
+          },
+          {
+            role: "user",
+            content: `Traduza os exercícios abaixo. Use o nome original exato como chave JSON:\n\n${indexed}\n\nExemplo de saída: {"Barbell Bench Press":"Supino com Barra","Pull-up":"Barra Fixa"}`,
+          },
+        ]);
+
+        const match = result.match(/\{[\s\S]*\}/)?.[0];
+        if (match) {
+          const parsed = JSON.parse(match) as Record<string, string>;
+          // Case-insensitive key matching to handle model inconsistencies
+          const lowerParsed: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            lowerParsed[k.toLowerCase().trim()] = v;
+          }
+          for (const originalName of batch) {
+            const key = originalName.toLowerCase().trim();
+            const translation = lowerParsed[key];
+            // Only store if it's a real translation (not identical to original)
+            if (translation && translation.toLowerCase().trim() !== key) {
+              _translationCache[originalName] = translation;
+            }
+          }
+        }
+      } catch (err) {
+        console.error("[translateExerciseNames] batch failed:", err);
+      }
     }
   }
-  return Object.fromEntries(names.map((n) => [n, _translationCache[n] ?? n]));
+
+  // Return only entries that were actually translated
+  return Object.fromEntries(
+    names
+      .filter((n) => _translationCache[n])
+      .map((n) => [n, _translationCache[n]]),
+  );
 }

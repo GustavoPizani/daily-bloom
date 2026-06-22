@@ -223,26 +223,55 @@ function FoodPage() {
               <span className="text-2xl font-medium">{water.toFixed(1)}L</span>
               <span className="text-xs text-muted-foreground">/ {targets.waterLiters}L</span>
             </div>
-            <div className="flex gap-1">
-              <button
-                onClick={() => addWater(date, -0.25)}
-                className="rounded-md border border-border px-3 py-1.5 text-xs"
-              >
-                −250ml
-              </button>
-              <button
-                onClick={() => addWater(date, 0.25)}
-                className="rounded-md border border-accent bg-accent px-3 py-1.5 text-xs text-accent-foreground"
-              >
-                +250ml
-              </button>
-            </div>
+            <button
+              onClick={() => addWater(date, -0.25)}
+              className="rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground"
+            >
+              −250ml
+            </button>
           </div>
           <div className="mt-3 h-1 overflow-hidden rounded bg-muted">
             <div
               className="h-full bg-accent transition-all"
               style={{ width: `${Math.min(100, (water / targets.waterLiters) * 100)}%` }}
             />
+          </div>
+          <form
+            className="mt-3 flex gap-2 border-t border-border/40 pt-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const input = (e.currentTarget.elements.namedItem("waterMl") as HTMLInputElement);
+              const ml = parseInt(input.value);
+              if (!isNaN(ml) && ml > 0) {
+                addWater(date, ml / 1000);
+                input.value = "";
+              }
+            }}
+          >
+            <input
+              name="waterMl"
+              type="number"
+              inputMode="numeric"
+              placeholder="ml"
+              className="flex-1 rounded-lg border border-border bg-transparent px-3 py-2 text-sm outline-none focus:border-accent placeholder:text-muted-foreground"
+            />
+            <button
+              type="submit"
+              className="rounded-lg bg-accent px-4 py-2 text-xs font-medium text-accent-foreground"
+            >
+              Adicionar
+            </button>
+          </form>
+          <div className="mt-2 flex gap-1.5">
+            {[200, 300, 500, 750].map((ml) => (
+              <button
+                key={ml}
+                onClick={() => addWater(date, ml / 1000)}
+                className="flex-1 rounded-md border border-border/60 py-1.5 text-[11px] text-muted-foreground hover:border-accent/50 hover:text-foreground"
+              >
+                {ml}ml
+              </button>
+            ))}
           </div>
         </Card>
       </Section>

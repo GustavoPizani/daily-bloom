@@ -48,10 +48,17 @@ export type WorkoutEntry = {
   load: number;
 };
 
+export type ExerciseConfig = {
+  targetSets: number;
+  targetReps: number;
+  restSeconds: number;
+};
+
 export type WorkoutTemplate = {
   id: string;
   name: string;
   exercises: string[]; // exercise names in order
+  configs?: Record<string, ExerciseConfig>;
 };
 
 export type MedicationEntry = {
@@ -129,6 +136,8 @@ type State = {
   weeklyPlan: Record<string, boolean>; // sunday-date -> done
   income: Record<string, { income: number; saved: number }>; // YYYY-MM
   targets: Targets;
+  challengeStartDate: string | null; // YYYY-MM-DD
+  setChallengeStartDate: (date: string) => void;
 
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string) => Promise<{ needsConfirmation: boolean }>;
@@ -163,10 +172,13 @@ type State = {
   removeWorkout: (id: string) => void;
   exerciseGifCache: Record<string, string>; // exercise name → gifUrl
   cacheExerciseGif: (name: string, gifUrl: string) => void;
+  exerciseNameCache: Record<string, string>; // English name → Portuguese name
+  cacheExerciseNames: (entries: Record<string, string>) => void;
 
-  addWorkoutTemplate: (name: string, exercises: string[]) => void;
+  addWorkoutTemplate: (name: string, exercises: string[], configs?: Record<string, ExerciseConfig>) => void;
   removeWorkoutTemplate: (id: string) => void;
-  updateWorkoutTemplate: (id: string, patch: Partial<Pick<WorkoutTemplate, "name" | "exercises">>) => void;
+  updateWorkoutTemplate: (id: string, patch: Partial<Pick<WorkoutTemplate, "name" | "exercises" | "configs">>) => void;
+  duplicateWorkoutTemplate: (id: string) => void;
 
   // health
   weightLog: Record<string, number>;
@@ -243,10 +255,13 @@ export const useStore = create<State>()(
       workouts: [],
       workoutTemplates: [],
       exerciseGifCache: {},
+      exerciseNameCache: {},
       morning: {},
       weeklyPlan: {},
       income: {},
       targets: defaultTargets,
+      challengeStartDate: null,
+      setChallengeStartDate: (date) => set({ challengeStartDate: date }),
       weightLog: {},
       medications: [],
       medicationLog: {},
@@ -339,15 +354,28 @@ export const useStore = create<State>()(
       removeWorkout: (id) => set((s) => ({ workouts: s.workouts.filter((w) => w.id !== id) })),
       cacheExerciseGif: (name, gifUrl) =>
         set((s) => ({ exerciseGifCache: { ...s.exerciseGifCache, [name]: gifUrl } })),
+      cacheExerciseNames: (entries) =>
+        set((s) => ({ exerciseNameCache: { ...s.exerciseNameCache, ...entries } })),
 
-      addWorkoutTemplate: (name, exercises) =>
-        set((s) => ({ workoutTemplates: [...s.workoutTemplates, { id: uid(), name, exercises }] })),
+      addWorkoutTemplate: (name, exercises, configs) =>
+        set((s) => ({ workoutTemplates: [...s.workoutTemplates, { id: uid(), name, exercises, configs }] })),
       removeWorkoutTemplate: (id) =>
         set((s) => ({ workoutTemplates: s.workoutTemplates.filter((t) => t.id !== id) })),
       updateWorkoutTemplate: (id, patch) =>
         set((s) => ({
           workoutTemplates: s.workoutTemplates.map((t) => (t.id === id ? { ...t, ...patch } : t)),
         })),
+      duplicateWorkoutTemplate: (id) =>
+        set((s) => {
+          const tpl = s.workoutTemplates.find((t) => t.id === id);
+          if (!tpl) return s;
+          return {
+            workoutTemplates: [
+              ...s.workoutTemplates,
+              { ...tpl, id: uid(), name: `${tpl.name} (cópia)` },
+            ],
+          };
+        }),
 
       logWeight: (date, kg) =>
         set((s) => ({ weightLog: { ...s.weightLog, [date]: kg } })),
@@ -364,7 +392,10 @@ export const useStore = create<State>()(
       removeMedication: (id) =>
         set((s) => ({ medications: s.medications.filter((m) => m.id !== id) })),
       addBioReading: (r) =>
-        set((s) => ({ bioimpedanceHistory: [...s.bioimpedanceHistory, { ...r, id: uid() }] })),
+        set((s) => ({
+          bioimpedanceHistory: [...s.bioimpedanceHistory, { ...r, id: uid() }],
+          ...(r.bmr ? { calorieGoal: r.bmr } : {}),
+        })),
       removeBioReading: (id) =>
         set((s) => ({ bioimpedanceHistory: s.bioimpedanceHistory.filter((r) => r.id !== id) })),
       setCalorieGoal: (kcal) => set({ calorieGoal: kcal }),
@@ -402,6 +433,8 @@ type CloudData = Pick<
   | "bioimpedanceHistory"
   | "calorieGoal"
   | "profile"
+  | "exerciseNameCache"
+  | "challengeStartDate"
 >;
 
 let cloudReady = false;
@@ -429,6 +462,8 @@ function pickCloudData(s: State): CloudData {
     bioimpedanceHistory: s.bioimpedanceHistory,
     calorieGoal: s.calorieGoal,
     profile: s.profile,
+    exerciseNameCache: s.exerciseNameCache,
+    challengeStartDate: s.challengeStartDate,
   };
 }
 

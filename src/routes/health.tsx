@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, X, Sparkles, Loader2, Trash2, FileText, CheckCircle2, User } from "lucide-react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey, type BioimpedanceReading } from "@/lib/store";
@@ -57,6 +57,13 @@ function HealthPage() {
 
   const sortedBio = [...bioimpedanceHistory].sort((a, b) => b.date.localeCompare(a.date));
   const latestBio = sortedBio[0];
+
+  useEffect(() => {
+    if (latestBio?.bmr && calorieGoal !== latestBio.bmr) {
+      setCalorieGoal(latestBio.bmr);
+      setCalorieGoalInput(String(latestBio.bmr));
+    }
+  }, [latestBio?.bmr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const calorieDiff = todayCalories - calorieGoal;
   const calorieProgress = calorieGoal > 0 ? Math.min((todayCalories / calorieGoal) * 100, 100) : 0;
@@ -208,7 +215,9 @@ function HealthPage() {
         <Card>
           <div className="flex items-start justify-between">
             <div>
-              <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">Meta diária</p>
+              <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">
+                Meta diária {latestBio?.bmr ? "(TMB)" : ""}
+              </p>
               <div className="flex items-baseline gap-1.5">
                 <input
                   type="number"
