@@ -58,7 +58,7 @@ function AuthPage() {
           <div className="mb-6 inline-flex h-10 w-10 items-center justify-center rounded-md border border-border/70">
             <span className="text-accent text-lg">△</span>
           </div>
-          <p className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">Nordic</p>
+          <p className="font-display text-3xl font-bold uppercase italic tracking-[0.12em] text-accent drop-shadow-[0_0_12px_var(--accent)]">Reset</p>
           <h1 className="mt-2 text-2xl font-medium tracking-tight">Desafio de 6 meses</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {mode === "login" ? "Entre para continuar a sua rotina." : "Crie sua conta para começar."}

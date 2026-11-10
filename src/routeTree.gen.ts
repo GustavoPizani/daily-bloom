@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as WorkoutRouteImport } from './routes/workout'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as MorningRouteImport } from './routes/morning'
+import { Route as HeroRouteImport } from './routes/hero'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as FoodRouteImport } from './routes/food'
 import { Route as AuthRouteImport } from './routes/auth'
@@ -30,6 +31,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const MorningRoute = MorningRouteImport.update({
   id: '/morning',
   path: '/morning',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HeroRoute = HeroRouteImport.update({
+  id: '/hero',
+  path: '/hero',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthRoute = HealthRouteImport.update({
@@ -58,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/food': typeof FoodRoute
   '/health': typeof HealthRoute
+  '/hero': typeof HeroRoute
   '/morning': typeof MorningRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
@@ -67,6 +74,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/food': typeof FoodRoute
   '/health': typeof HealthRoute
+  '/hero': typeof HeroRoute
   '/morning': typeof MorningRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
@@ -77,6 +85,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/food': typeof FoodRoute
   '/health': typeof HealthRoute
+  '/hero': typeof HeroRoute
   '/morning': typeof MorningRoute
   '/settings': typeof SettingsRoute
   '/workout': typeof WorkoutRoute
@@ -88,6 +97,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/food'
     | '/health'
+    | '/hero'
     | '/morning'
     | '/settings'
     | '/workout'
@@ -97,6 +107,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/food'
     | '/health'
+    | '/hero'
     | '/morning'
     | '/settings'
     | '/workout'
@@ -106,6 +117,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/food'
     | '/health'
+    | '/hero'
     | '/morning'
     | '/settings'
     | '/workout'
@@ -116,6 +128,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   FoodRoute: typeof FoodRoute
   HealthRoute: typeof HealthRoute
+  HeroRoute: typeof HeroRoute
   MorningRoute: typeof MorningRoute
   SettingsRoute: typeof SettingsRoute
   WorkoutRoute: typeof WorkoutRoute
@@ -142,6 +155,13 @@ declare module '@tanstack/react-router' {
       path: '/morning'
       fullPath: '/morning'
       preLoaderRoute: typeof MorningRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hero': {
+      id: '/hero'
+      path: '/hero'
+      fullPath: '/hero'
+      preLoaderRoute: typeof HeroRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/health': {
@@ -180,6 +200,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   FoodRoute: FoodRoute,
   HealthRoute: HealthRoute,
+  HeroRoute: HeroRoute,
   MorningRoute: MorningRoute,
   SettingsRoute: SettingsRoute,
   WorkoutRoute: WorkoutRoute,

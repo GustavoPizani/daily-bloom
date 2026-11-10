@@ -7,7 +7,7 @@ import { coachHealth, parseBioimpedancePdf } from "@/lib/groq";
 import { extractPdfText } from "@/lib/pdfReader";
 
 export const Route = createFileRoute("/health")({
-  head: () => ({ meta: [{ title: "Saúde — Nordic" }] }),
+  head: () => ({ meta: [{ title: "Saúde — Reset" }] }),
   component: HealthPage,
 });
 

@@ -7,7 +7,7 @@ import { useStore, todayKey } from "@/lib/store";
 import { estimateMacros, analyzeDiet } from "@/lib/groq";
 
 export const Route = createFileRoute("/food")({
-  head: () => ({ meta: [{ title: "Alimentação — Nordic" }] }),
+  head: () => ({ meta: [{ title: "Alimentação — Reset" }] }),
   component: FoodPage,
 });
 

@@ -1,17 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LogOut, Pause, Play, Trash2, Plus } from "lucide-react";
+import { LogOut, Pause, Play, Trash2, Plus, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore } from "@/lib/store";
+import { AppleHealthSetup } from "@/components/AppleHealthSetup";
 
 export const Route = createFileRoute("/settings")({
-  head: () => ({ meta: [{ title: "Ajustes — Nordic" }] }),
+  head: () => ({ meta: [{ title: "Ajustes — Reset" }] }),
   component: SettingsPage,
 });
 
 function SettingsPage() {
   const user = useStore((s) => s.user);
   const logout = useStore((s) => s.logout);
+  const resetProgress = useStore((s) => s.resetProgress);
   const targets = useStore((s) => s.targets);
   const updateTargets = useStore((s) => s.updateTargets);
 
@@ -35,6 +37,31 @@ function SettingsPage() {
             <LogOut className="h-3.5 w-3.5" /> Sair
           </button>
         </Card>
+        <Card className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-sm">Recomeçar do zero</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Zera nível, XP, histórico, missões, juramentos, rotina e metas. Mantém fichas de treino, perfil e medidas.
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              if (
+                confirm(
+                  "Apagar todo o progresso e recomeçar? Fichas de treino, perfil e medidas ficam. Isso não pode ser desfeito.",
+                )
+              )
+                resetProgress();
+            }}
+            className="flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/60 px-3 py-1.5 text-xs text-destructive"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Zerar
+          </button>
+        </Card>
+      </Section>
+
+      <Section title="Relógio e Apple Saúde">
+        <AppleHealthSetup />
       </Section>
 
       <Section title="Parâmetros do desafio">

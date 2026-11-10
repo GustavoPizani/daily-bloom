@@ -39,6 +39,8 @@ export type Meal = {
   fat: number;
 };
 
+export type WorkoutSet = { reps: number; load: number };
+
 export type WorkoutEntry = {
   id: string;
   date: string;
@@ -46,12 +48,39 @@ export type WorkoutEntry = {
   sets: number;
   reps: number;
   load: number;
+  setsDetail?: WorkoutSet[]; // every work set as performed (newer entries)
 };
+
+export type ProgressionPolicy = "off" | "linear" | "double";
 
 export type ExerciseConfig = {
   targetSets: number;
-  targetReps: number;
+  targetReps: number; // top of the rep range for double progression
   restSeconds: number;
+  progression?: ProgressionPolicy; // default "double"
+  repMin?: number; // bottom of the rep range (double progression)
+  increment?: number; // kg added on progression (default 2.5)
+};
+
+/** What we know about an exercise from the free-exercise-db, keyed by the name shown in the app. */
+export type ExerciseMeta = {
+  sourceName: string;
+  catalogId?: string; // openGym catalogue id
+  bodyPart?: string;
+  muscleMap?: Record<string, number>; // precise body-map weights (catalogue)
+  primaryMuscles: string[];
+  secondaryMuscles: string[];
+  equipment: string;
+  mechanic: string | null;
+  images: string[]; // full URLs
+};
+
+export type Hero = {
+  name: string;
+  avatarSeed: string;
+  body?: "male" | "female"; // which hero art to show (defaults from profile.sex)
+  lastSeenLevel?: number;
+  seenAchievements?: string[];
 };
 
 export type WorkoutTemplate = {
@@ -59,6 +88,25 @@ export type WorkoutTemplate = {
   name: string;
   exercises: string[]; // exercise names in order
   configs?: Record<string, ExerciseConfig>;
+};
+
+/** One finished workout session, with its energy estimate. */
+export type TrainingSession = {
+  id: string;
+  date: string;
+  template: string;
+  minutes: number;
+  sets: number;
+  volumeKg: number;
+  kcal: number;
+  met: number;
+  intensity: "leve" | "moderado" | "intenso";
+  prs: number;
+  startedAt?: string; // ISO — the window the watch data is read for
+  endedAt?: string;
+  kcalSource?: "relogio" | "fc" | "estimativa";
+  estimateKcal?: number; // the questionnaire figure, kept when watch data replaces kcal
+  hr?: { avg: number; max: number | null; min: number | null };
 };
 
 export type MedicationEntry = {
@@ -90,6 +138,7 @@ export type MorningLog = {
 };
 
 export type Targets = {
+  challengeLength?: number; // days in the challenge (default 180)
   incomeSavePct: number;
   sleepBy: string;
   wakeBy: string;
@@ -124,6 +173,7 @@ type State = {
   user: User | null;
   sessionLoaded: boolean;
   todos: Todo[];
+  todoHistory: Record<string, Record<string, boolean>>; // date -> todoId -> done
   habits: Habit[];
   morningChecklist: MorningItem[];
   foodRules: FoodRule[];
@@ -132,18 +182,26 @@ type State = {
   fastFood: string[]; // dates
   workouts: WorkoutEntry[];
   workoutTemplates: WorkoutTemplate[];
+  trainingSessions: TrainingSession[];
+  addTrainingSession: (t: Omit<TrainingSession, "id"> & { id?: string }) => void;
+  updateTrainingSession: (id: string, patch: Partial<TrainingSession>) => void;
   morning: Record<string, MorningLog>;
   weeklyPlan: Record<string, boolean>; // sunday-date -> done
   income: Record<string, { income: number; saved: number }>; // YYYY-MM
   targets: Targets;
   challengeStartDate: string | null; // YYYY-MM-DD
   setChallengeStartDate: (date: string) => void;
+  /** false = brand-new account that still has to go through the first-access setup. */
+  onboarded?: boolean;
+  setOnboarded: (v: boolean) => void;
+  /** Wipes progress and history (keeps workout plans, profile and body measurements) and reruns the setup. */
+  resetProgress: () => void;
 
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string) => Promise<{ needsConfirmation: boolean }>;
   logout: () => Promise<void>;
 
-  toggleTodo: (id: string) => void;
+  toggleTodo: (id: string, date?: string) => void;
   addTodo: (t: Omit<Todo, "id" | "done" | "paused">) => void;
   updateTodo: (id: string, patch: Partial<Todo>) => void;
   removeTodo: (id: string) => void;
@@ -173,6 +231,10 @@ type State = {
   exerciseGifCache: Record<string, string>; // exercise name → gifUrl
   cacheExerciseGif: (name: string, gifUrl: string) => void;
   exerciseNameCache: Record<string, string>; // English name → Portuguese name
+  exerciseMeta: Record<string, ExerciseMeta>; // display name → source data
+  cacheExerciseMeta: (entries: Record<string, ExerciseMeta>) => void;
+  hero: Hero;
+  updateHero: (patch: Partial<Hero>) => void;
   cacheExerciseNames: (entries: Record<string, string>) => void;
 
   addWorkoutTemplate: (name: string, exercises: string[], configs?: Record<string, ExerciseConfig>) => void;
@@ -246,6 +308,7 @@ export const useStore = create<State>()(
       user: null,
       sessionLoaded: false,
       todos: defaultTodos,
+      todoHistory: {},
       habits: defaultHabits,
       morningChecklist: defaultMorning,
       foodRules: defaultFoodRules,
@@ -254,14 +317,30 @@ export const useStore = create<State>()(
       fastFood: [],
       workouts: [],
       workoutTemplates: [],
+      trainingSessions: [],
       exerciseGifCache: {},
       exerciseNameCache: {},
+      exerciseMeta: {},
+      hero: { name: "", avatarSeed: uid() },
       morning: {},
       weeklyPlan: {},
       income: {},
       targets: defaultTargets,
       challengeStartDate: null,
       setChallengeStartDate: (date) => set({ challengeStartDate: date }),
+      setOnboarded: (v) => set({ onboarded: v }),
+      resetProgress: () =>
+        set((s) => ({
+          ...blankUserData(),
+          workoutTemplates: s.workoutTemplates,
+          exerciseMeta: s.exerciseMeta,
+          exerciseNameCache: s.exerciseNameCache,
+          exerciseGifCache: s.exerciseGifCache,
+          profile: s.profile,
+          weightLog: s.weightLog,
+          bioimpedanceHistory: s.bioimpedanceHistory,
+          hero: { name: s.hero.name, avatarSeed: s.hero.avatarSeed, body: s.hero.body },
+        })),
       weightLog: {},
       medications: [],
       medicationLog: {},
@@ -289,13 +368,16 @@ export const useStore = create<State>()(
         return { needsConfirmation: false };
       },
       logout: async () => {
-        await supabase.auth.signOut();
         cloudReady = false;
-        set({ user: null });
+        await supabase.auth.signOut();
+        set({ user: null, ...blankUserData() });
       },
 
-      toggleTodo: (id) =>
-        set((s) => ({ todos: s.todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)) })),
+      toggleTodo: (id, date = todayKey()) =>
+        set((s) => {
+          const day = s.todoHistory[date] ?? {};
+          return { todoHistory: { ...s.todoHistory, [date]: { ...day, [id]: !day[id] } } };
+        }),
       addTodo: (t) =>
         set((s) => ({ todos: [...s.todos, { ...t, id: uid(), done: false, paused: false }] })),
       updateTodo: (id, patch) =>
@@ -351,11 +433,20 @@ export const useStore = create<State>()(
       removeFoodRule: (id) => set((s) => ({ foodRules: s.foodRules.filter((r) => r.id !== id) })),
 
       addWorkout: (w) => set((s) => ({ workouts: [...s.workouts, { ...w, id: uid() }] })),
+      addTrainingSession: (t) =>
+        set((s) => ({ trainingSessions: [...(s.trainingSessions ?? []), { ...t, id: t.id ?? uid() }] })),
+      updateTrainingSession: (id, patch) =>
+        set((s) => ({
+          trainingSessions: (s.trainingSessions ?? []).map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        })),
       removeWorkout: (id) => set((s) => ({ workouts: s.workouts.filter((w) => w.id !== id) })),
       cacheExerciseGif: (name, gifUrl) =>
         set((s) => ({ exerciseGifCache: { ...s.exerciseGifCache, [name]: gifUrl } })),
       cacheExerciseNames: (entries) =>
         set((s) => ({ exerciseNameCache: { ...s.exerciseNameCache, ...entries } })),
+      cacheExerciseMeta: (entries) =>
+        set((s) => ({ exerciseMeta: { ...s.exerciseMeta, ...entries } })),
+      updateHero: (patch) => set((s) => ({ hero: { ...s.hero, ...patch } })),
 
       addWorkoutTemplate: (name, exercises, configs) =>
         set((s) => ({ workoutTemplates: [...s.workoutTemplates, { id: uid(), name, exercises, configs }] })),
@@ -415,6 +506,7 @@ export const useStore = create<State>()(
 type CloudData = Pick<
   State,
   | "todos"
+  | "todoHistory"
   | "habits"
   | "morningChecklist"
   | "foodRules"
@@ -423,6 +515,7 @@ type CloudData = Pick<
   | "fastFood"
   | "workouts"
   | "workoutTemplates"
+  | "trainingSessions"
   | "morning"
   | "weeklyPlan"
   | "income"
@@ -434,8 +527,48 @@ type CloudData = Pick<
   | "calorieGoal"
   | "profile"
   | "exerciseNameCache"
+  | "exerciseMeta"
+  | "exerciseGifCache"
+  | "hero"
   | "challengeStartDate"
+  | "onboarded"
 >;
+
+/**
+ * An empty account: what a new user starts with, and what the device is wiped to on logout so
+ * one person's data never leaks into the next account opened on the same phone.
+ */
+function blankUserData(): CloudData {
+  return {
+    todos: [],
+    todoHistory: {},
+    habits: [],
+    morningChecklist: [],
+    foodRules: [],
+    meals: [],
+    water: {},
+    fastFood: [],
+    workouts: [],
+    workoutTemplates: [],
+    trainingSessions: [],
+    morning: {},
+    weeklyPlan: {},
+    income: {},
+    targets: { ...defaultTargets },
+    weightLog: {},
+    medications: [],
+    medicationLog: {},
+    bioimpedanceHistory: [],
+    calorieGoal: 2000,
+    profile: {},
+    exerciseNameCache: {},
+    exerciseMeta: {},
+    exerciseGifCache: {},
+    hero: { name: "", avatarSeed: uid() },
+    challengeStartDate: null,
+    onboarded: false,
+  };
+}
 
 let cloudReady = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -444,6 +577,7 @@ let authInitialized = false;
 function pickCloudData(s: State): CloudData {
   return {
     todos: s.todos,
+    todoHistory: s.todoHistory,
     habits: s.habits,
     morningChecklist: s.morningChecklist,
     foodRules: s.foodRules,
@@ -452,6 +586,7 @@ function pickCloudData(s: State): CloudData {
     fastFood: s.fastFood,
     workouts: s.workouts,
     workoutTemplates: s.workoutTemplates,
+    trainingSessions: s.trainingSessions,
     morning: s.morning,
     weeklyPlan: s.weeklyPlan,
     income: s.income,
@@ -463,7 +598,11 @@ function pickCloudData(s: State): CloudData {
     calorieGoal: s.calorieGoal,
     profile: s.profile,
     exerciseNameCache: s.exerciseNameCache,
+    exerciseMeta: s.exerciseMeta,
+    exerciseGifCache: s.exerciseGifCache,
+    hero: s.hero,
     challengeStartDate: s.challengeStartDate,
+    onboarded: s.onboarded,
   };
 }
 
@@ -488,8 +627,12 @@ async function pullCloudState(userId: string) {
     return;
   }
   if (data?.data) {
-    useStore.setState(data.data as Partial<State>);
+    // Start from a blank account so nothing from a previous user on this device survives;
+    // accounts saved before onboarding existed count as already set up.
+    useStore.setState({ ...blankUserData(), onboarded: true, ...(data.data as Partial<State>) });
   } else {
+    // First login ever: empty account, first-access setup pending.
+    useStore.setState(blankUserData());
     await pushCloudState(userId, useStore.getState());
   }
   cloudReady = true;

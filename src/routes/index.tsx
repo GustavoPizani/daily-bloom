@@ -5,11 +5,15 @@ import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey, monthKey, isSunday, currentSundayKey } from "@/lib/store";
 import { HealthDashboard } from "@/components/HealthDashboard";
 import { coachHealth } from "@/lib/groq";
+import { useGame } from "@/lib/game/useGame";
+import { XP } from "@/lib/game/engine";
+import { HeroCard } from "@/components/game/HeroCard";
+import { DailyQuests, WeeklyChallenges, XpChip } from "@/components/game/Quests";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Hoje — Nordic" },
+      { title: "Hoje — Reset" },
       { name: "description", content: "Dia a dia, metas e hábitos do Desafio de 6 meses." },
     ],
   }),
@@ -22,10 +26,12 @@ function Dashboard() {
   const sundayKey = currentSundayKey();
 
   // Select raw arrays — never filter inside selector (creates new ref each render → infinite loop)
+  const game = useGame();
   const allTodos       = useStore((s) => s.todos);
+  const todoDone       = useStore((s) => s.todoHistory?.[date]);
   const allHabits      = useStore((s) => s.habits);
   const allMorning     = useStore((s) => s.morningChecklist);
-  const todos          = allTodos.filter((t) => !t.paused);
+  const todos          = allTodos.filter((t) => !t.paused).map((t) => ({ ...t, done: !!todoDone?.[t.id] }));
   const habits         = allHabits.filter((h) => !h.paused);
   const morningList    = allMorning.filter((m) => !m.paused);
   const targets        = useStore((s) => s.targets);
@@ -64,9 +70,9 @@ function Dashboard() {
     const start = new Date(challengeStartDate + "T00:00:00");
     const now = new Date(); now.setHours(0,0,0,0);
     const elapsed = Math.floor((now.getTime() - start.getTime()) / 86400000);
-    const total = 180;
+    const total = targets.challengeLength ?? 180;
     return { elapsed: Math.max(0, elapsed), remaining: Math.max(0, total - elapsed), total };
-  }, [challengeStartDate]);
+  }, [challengeStartDate, targets.challengeLength]);
 
   // ── today metrics ──────────────────────────────────────────────────────────
   const todayMeals    = meals.filter((m) => m.date === date);
@@ -167,7 +173,7 @@ function Dashboard() {
             <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
               <div className="h-full bg-accent transition-all" style={{ width: `${(challengeDays.elapsed / challengeDays.total) * 100}%` }} />
             </div>
-            <span className="text-[10px] text-muted-foreground shrink-0">dia {challengeDays.elapsed}/180</span>
+            <span className="text-[10px] text-muted-foreground shrink-0">dia {challengeDays.elapsed}/{challengeDays.total}</span>
           </div>
         )}
         <div className="mt-2 flex items-center gap-2">
@@ -176,6 +182,10 @@ function Dashboard() {
           </div>
           <span className="text-[10px] text-muted-foreground shrink-0">{progress}% to-dos</span>
         </div>
+      </div>
+
+      <div className="mb-6">
+        <HeroCard game={game} />
       </div>
 
       {/* Tabs */}
@@ -190,7 +200,7 @@ function Dashboard() {
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            {tab === "hoje" ? "Hoje" : "Acompanhamento"}
+            {tab === "hoje" ? "Missões" : "Acompanhamento"}
           </button>
         ))}
       </div>
@@ -206,7 +216,7 @@ function Dashboard() {
           </div>
 
           {/* To-dos */}
-          <Section title="To-dos do dia">
+          <Section title="Missões do dia">
             {todos.map((t) => (
               <Card key={t.id} className="flex items-start gap-3">
                 <button
@@ -219,6 +229,7 @@ function Dashboard() {
                   <p className={`text-sm ${t.done ? "text-muted-foreground line-through" : ""}`}>{t.title}</p>
                   {t.description && <p className="mt-0.5 text-xs text-muted-foreground">{t.description}</p>}
                 </div>
+                <XpChip xp={XP.todo} done={t.done} />
                 <button onClick={() => removeTodo(t.id)} className="text-muted-foreground hover:text-destructive">
                   <X className="h-4 w-4" />
                 </button>
@@ -234,12 +245,15 @@ function Dashboard() {
           </Section>
 
           {/* Habits */}
-          <Section title="Hábitos de hoje">
+          <Section title="Juramentos (hábitos)">
             {habits.map((h) => {
               const done = h.history[date];
               return (
                 <Card key={h.id} className="flex items-center justify-between">
-                  <p className="text-sm">{h.title}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm">{h.title}</p>
+                    <div className="mt-1"><XpChip xp={XP.habit} done={done === true} /></div>
+                  </div>
                   <div className="flex gap-1">
                     <button onClick={() => toggleHabit(h.id, date)} className={`rounded-md border px-3 py-1.5 text-[11px] uppercase tracking-wider ${done === true ? "border-accent bg-accent text-accent-foreground" : "border-border text-muted-foreground"}`}>Sim</button>
                     <button
@@ -250,6 +264,14 @@ function Dashboard() {
                 </Card>
               );
             })}
+          </Section>
+
+          <Section title="Missões automáticas">
+            <DailyQuests game={game} />
+          </Section>
+
+          <Section title="Desafios da semana">
+            <WeeklyChallenges game={game} />
           </Section>
 
           {isSunday() && (

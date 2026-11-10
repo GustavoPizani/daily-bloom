@@ -6,7 +6,7 @@ import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey } from "@/lib/store";
 
 export const Route = createFileRoute("/morning")({
-  head: () => ({ meta: [{ title: "Rotina matinal — Nordic" }] }),
+  head: () => ({ meta: [{ title: "Rotina matinal — Reset" }] }),
   component: MorningPage,
 });
 

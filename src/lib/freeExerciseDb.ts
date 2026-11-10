@@ -1,3 +1,6 @@
+import type { ExerciseMeta } from "./store";
+import { translateExerciseName } from "./exerciseTranslation";
+
 const IMG_BASE =
   "https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/";
 
@@ -83,4 +86,43 @@ export async function getExerciseCount(bodyPartId: string): Promise<number> {
   return exercises.filter((e) =>
     e.primaryMuscles.some((m) => bp.muscles.includes(m)),
   ).length;
+}
+
+export const loadAllExercises = () => loadExercises();
+
+export function metaFromExercise(e: FreeExercise): ExerciseMeta {
+  return {
+    sourceName: e.name,
+    primaryMuscles: e.primaryMuscles,
+    secondaryMuscles: e.secondaryMuscles,
+    equipment: e.equipment,
+    mechanic: e.mechanic,
+    images: getExerciseImages(e),
+  };
+}
+
+/**
+ * Finds the source exercise for names shown in the app (which are translated), using the
+ * cached English→Portuguese map and the static translator. Unknown names are skipped.
+ */
+export async function resolveMetaForNames(
+  names: string[],
+  nameCache: Record<string, string>,
+): Promise<Record<string, ExerciseMeta>> {
+  if (names.length === 0) return {};
+  const all = await loadExercises();
+  const norm = (x: string) => x.trim().toLowerCase();
+  const byDisplay = new Map<string, FreeExercise>();
+  for (const e of all) {
+    byDisplay.set(norm(e.name), e);
+    const cached = nameCache[e.name];
+    if (cached) byDisplay.set(norm(cached), e);
+    byDisplay.set(norm(translateExerciseName(e.name)), e);
+  }
+  const out: Record<string, ExerciseMeta> = {};
+  for (const n of names) {
+    const e = byDisplay.get(norm(n));
+    if (e) out[n] = metaFromExercise(e);
+  }
+  return out;
 }
