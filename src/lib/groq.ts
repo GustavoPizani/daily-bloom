@@ -1,19 +1,14 @@
-const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY as string;
+import { groqChat } from "./groq.functions";
+import { supabase } from "./supabaseClient";
+
 const GROQ_MODEL_FAST = "llama-3.1-8b-instant";
 const GROQ_MODEL_SMART = "llama-3.3-70b-versatile";
 
 async function chatWith(model: string, messages: { role: "user" | "system"; content: string }[]): Promise<string> {
-  const resp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${GROQ_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ model, messages, temperature: 0.3 }),
-  });
-  if (!resp.ok) throw new Error(`Groq error ${resp.status}`);
-  const data = await resp.json();
-  return data.choices[0].message.content as string;
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("Faça login para usar a IA");
+  return groqChat({ data: { token, model, messages } });
 }
 
 const chat = (messages: { role: "user" | "system"; content: string }[]) =>
