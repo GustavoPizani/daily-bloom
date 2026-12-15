@@ -45,22 +45,46 @@ export async function ativarAvisos(): Promise<{ ok: boolean; mensagem: string }>
     return { ok: true, mensagem: "Permissão concedida, mas este navegador não tem push." };
   }
 
-  // Inscrição só no navegador. Ainda não é enviada ao servidor.
-  const existente = await registro.pushManager.getSubscription();
-  if (!existente) {
-    await registro.pushManager.subscribe({
+  const inscricao =
+    (await registro.pushManager.getSubscription()) ??
+    (await registro.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: base64ParaBytes(VAPID_PUBLIC_KEY) as BufferSource,
-    });
-  }
-  return { ok: true, mensagem: "Avisos ativados neste aparelho." };
+    }));
+
+  const salva = await salvarInscricao(inscricao);
+  return {
+    ok: true,
+    mensagem: salva ? "Avisos ativados neste aparelho." : "Avisos ativados, mas a inscrição não foi salva. Entre na conta e tente de novo.",
+  };
+}
+
+// Grava a inscrição na tabela push_subscriptions (RLS: só a própria pessoa).
+// Falha silenciosa se não houver sessão: o aviso local continua funcionando.
+export async function salvarInscricao(inscricao: PushSubscription): Promise<boolean> {
+  const { supabase } = await import("./supabaseClient");
+  const { data: sessao } = await supabase.auth.getSession();
+  const userId = sessao.session?.user.id;
+  if (!userId) return false;
+  const json = inscricao.toJSON();
+  const { error } = await supabase.from("push_subscriptions").upsert(
+    {
+      user_id: userId,
+      endpoint: inscricao.endpoint,
+      p256dh: json.keys?.p256dh ?? "",
+      auth: json.keys?.auth ?? "",
+    },
+    { onConflict: "endpoint" },
+  );
+  return !error;
 }
 
 // Aviso local pelo service worker. Não usa servidor nem biblioteca.
 export async function avisoDeTeste(): Promise<boolean> {
   if (!avisosSuportados() || Notification.permission !== "granted") return false;
   const registro = await navigator.serviceWorker.ready;
-  await registro.showNotification("Reset: teste de aviso", {
+  // "vibrate" existe nos navegadores, mas não está no tipo NotificationOptions do TypeScript.
+  const opcoes = {
     body: "Se você está vendo isso, os avisos funcionam neste aparelho.",
     icon: "/icon.svg",
     badge: "/icon.svg",
@@ -69,6 +93,7 @@ export async function avisoDeTeste(): Promise<boolean> {
     renotify: true,
     tag: "teste-aviso",
     data: { url: "/settings" },
-  });
+  };
+  await registro.showNotification("Reset: teste de aviso", opcoes as NotificationOptions);
   return true;
 }
