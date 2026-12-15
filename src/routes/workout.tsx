@@ -243,7 +243,7 @@ function TemplatePreview({
   const date = todayKey();
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-border/40 px-4 py-3">
+      <header className="flex items-center gap-3 border-b border-border/40 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <button onClick={onBack} aria-label="Voltar" className="rounded-full p-2 hover:bg-white/5">
           <ChevronLeft className="h-5 w-5" />
         </button>
@@ -694,7 +694,7 @@ function ActiveSession({
             value={loadInput}
             onChange={(e) => setLoadInput(e.target.value)}
             placeholder="Quilogramas"
-            className="flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
+            className="min-w-0 w-0 flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
           />
           <input
             type="number"
@@ -702,7 +702,7 @@ function ActiveSession({
             value={repsInput}
             onChange={(e) => setRepsInput(e.target.value)}
             placeholder="Repetições"
-            className="flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
+            className="min-w-0 w-0 flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
           />
           <button
             onClick={addSet}
