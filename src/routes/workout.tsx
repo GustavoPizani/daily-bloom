@@ -29,6 +29,20 @@ import { XP, weekStartOf, volumeOf } from "@/lib/game/engine";
 import { WatchSync } from "@/components/WatchSync";
 import { KCAL_SOURCE_LABEL } from "@/lib/health";
 import { PRESETS, PRESET_SWAPS, buildPreset } from "@/lib/presets";
+import { iniciarAvisoDescanso, cancelarAvisoDescanso } from "@/lib/avisoDescanso";
+import { supabase } from "@/lib/supabaseClient";
+import { estadoAvisos } from "@/lib/push";
+
+// Avisos com app fechado: só quando o aparelho já deu permissão. Sem rede ou sem função, nada acontece na tela.
+function avisarFimDescanso(segundos: number) {
+  if (estadoAvisos() !== "granted") return;
+  void iniciarAvisoDescanso(supabase, segundos);
+}
+
+function cancelarAvisoDescansoAtual() {
+  if (estadoAvisos() !== "granted") return;
+  void cancelarAvisoDescanso(supabase);
+}
 import { estimateWorkoutMinutes } from "@/lib/gym/duration";
 import {
   INTENSITY,
@@ -498,6 +512,7 @@ function ActiveSession({
     if (restEndsAt === null || agora < restEndsAt) return;
     setRestEndsAt(null);
     setDescansoAcabou(true);
+    cancelarAvisoDescansoAtual(); // o app já avisou na tela: o push não precisa sair
     try {
       navigator.vibrate?.([200, 100, 200]);
     } catch {
@@ -545,11 +560,13 @@ function ActiveSession({
     }));
     setRestEndsAt(config.restSeconds > 0 ? Date.now() + config.restSeconds * 1000 : null);
     setDescansoAcabou(false);
+    if (config.restSeconds > 0) avisarFimDescanso(config.restSeconds);
   };
 
   const goTo = (i: number) => {
     if (i >= 0 && i < exercises.length) {
       setExIdx(i);
+      if (restEndsAt !== null) cancelarAvisoDescansoAtual(); // trocou de exercício: o descanso acabou
       setRestEndsAt(null);
       setDescansoAcabou(false);
     }
@@ -1118,6 +1135,7 @@ function WorkoutPage() {
 
   const handleFinishSession = (allSets: Record<number, SessionSet[]>) => {
     apagarTreino();
+    cancelarAvisoDescansoAtual();
     setInicialSessao(null);
     const tpl = templates.find((t) => t.id === activeTemplate);
     if (tpl) {
@@ -1196,6 +1214,7 @@ function WorkoutPage() {
           inicial={inicialSessao ?? undefined}
           onBack={() => {
             apagarTreino();
+            cancelarAvisoDescansoAtual();
             setInicialSessao(null);
             setView("preview");
           }}
