@@ -278,3 +278,11 @@ body {
 .bm-m.l2 { fill: oklch(0.72 0.19 45 / 0.5); }
 .bm-m.l3 { fill: oklch(0.72 0.19 45 / 0.75); }
 .bm-m.l4 { fill: oklch(0.75 0.2 40); }
+
+/* iPhone (Safari) dá zoom ao focar campo com fonte menor que 16 px.
+   Só em telas de toque; o zoom da página continua liberado. */
+@media (pointer: coarse) {
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
