@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore } from "@/lib/store";
 import { AppleHealthSetup } from "@/components/AppleHealthSetup";
+import { ativarAvisos, avisoDeTeste, estadoAvisos, type EstadoAvisos } from "@/lib/push";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({ meta: [{ title: "Ajustes — Reset" }] }),
@@ -58,6 +59,10 @@ function SettingsPage() {
             <RotateCcw className="h-3.5 w-3.5" /> Zerar
           </button>
         </Card>
+      </Section>
+
+      <Section title="Avisos">
+        <AvisosCard />
       </Section>
 
       <Section title="Relógio e Apple Saúde">
@@ -115,6 +120,57 @@ function SettingsPage() {
         />
       </Section>
     </AppShell>
+  );
+}
+
+function AvisosCard() {
+  const [estado, setEstado] = useState<EstadoAvisos>(() => estadoAvisos());
+  const [mensagem, setMensagem] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  const textoEstado: Record<EstadoAvisos, string> = {
+    unsupported: "Este navegador não suporta avisos",
+    default: "Permissão ainda não pedida",
+    granted: "Permitidos neste aparelho",
+    denied: "Bloqueados no navegador",
+  };
+
+  const ativar = async () => {
+    setOcupado(true);
+    const r = await ativarAvisos();
+    setMensagem(r.mensagem);
+    setEstado(estadoAvisos());
+    setOcupado(false);
+  };
+
+  const testar = async () => {
+    setOcupado(true);
+    const ok = await avisoDeTeste();
+    setMensagem(ok ? "Aviso de teste enviado para o aparelho." : "Ative os avisos antes de testar.");
+    setOcupado(false);
+  };
+
+  return (
+    <Card className="space-y-3">
+      <p className="text-sm">{textoEstado[estado]}</p>
+      <div className="flex gap-2">
+        <button
+          onClick={ativar}
+          disabled={ocupado || estado === "unsupported" || estado === "denied"}
+          className="flex-1 rounded-xl border border-border py-2 text-sm font-medium disabled:opacity-40"
+        >
+          Ativar avisos
+        </button>
+        <button
+          onClick={testar}
+          disabled={ocupado || estado !== "granted"}
+          className="flex-1 rounded-xl border border-border py-2 text-sm font-medium disabled:opacity-40"
+        >
+          Testar aviso
+        </button>
+      </div>
+      {mensagem && <p className="text-xs text-muted-foreground">{mensagem}</p>}
+    </Card>
   );
 }
 
