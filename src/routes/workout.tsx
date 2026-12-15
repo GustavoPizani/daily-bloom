@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey, type WorkoutTemplate, type ExerciseConfig, type ExerciseMeta, type ProgressionPolicy } from "@/lib/store";
 import { resolveMetaForNames } from "@/lib/freeExerciseDb";
+import { salvarTreino, lerTreino, apagarTreino, type TreinoSalvo } from "@/lib/treinoEmAndamento";
 import {
   BODY_GROUPS,
   displayName,
@@ -243,7 +244,7 @@ function TemplatePreview({
   const date = todayKey();
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center gap-3 border-b border-border/40 px-4 py-3">
+      <header className="flex items-center gap-3 border-b border-border/40 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <button onClick={onBack} aria-label="Voltar" className="rounded-full p-2 hover:bg-white/5">
           <ChevronLeft className="h-5 w-5" />
         </button>
@@ -395,21 +396,25 @@ function TemplateCard({
 function ActiveSession({
   template,
   sessionStartMs,
+  inicial,
   onBack,
   onFinish,
 }: {
   template: WorkoutTemplate;
   sessionStartMs: number;
+  inicial?: TreinoSalvo;
   onBack: () => void;
   onFinish: (allSets: Record<number, SessionSet[]>) => void;
 }) {
   const workouts = useStore((s) => s.workouts);
   const metaMap = useStore((s) => s.exerciseMeta ?? {});
 
-  const [exIdx, setExIdx] = useState(0);
+  const [exIdx, setExIdx] = useState(inicial?.exIdx ?? 0);
   const [showWarmup, setShowWarmup] = useState(false);
-  const [allSets, setAllSets] = useState<Record<number, SessionSet[]>>({});
-  const [restSecs, setRestSecs] = useState<number | null>(null);
+  const [allSets, setAllSets] = useState<Record<number, SessionSet[]>>(inicial?.allSets ?? {});
+  const [restEndsAt, setRestEndsAt] = useState<number | null>(inicial?.restEndsAt ?? null);
+  const [descansoAcabou, setDescansoAcabou] = useState(false);
+  const [agora, setAgora] = useState(() => Date.now());
   const [elapsed, setElapsed] = useState(0);
   const [loadInput, setLoadInput] = useState("");
   const [repsInput, setRepsInput] = useState("");
@@ -447,7 +452,6 @@ function ActiveSession({
     const p = prescriptionRef.current;
     setLoadInput(p.load > 0 ? String(p.load) : "");
     setRepsInput(String(p.reps));
-    setRestSecs(null);
     setShowWarmup(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exIdx]);
@@ -477,18 +481,60 @@ function ActiveSession({
     return () => clearInterval(id);
   }, [sessionStartMs]);
 
-  // Rest countdown
+  // Descanso por horário final: a contagem sai de Date.now(), então funciona depois de bloquear o aparelho.
   useEffect(() => {
-    if (restSecs === null || restSecs <= 0) {
-      if (restSecs === 0) setRestSecs(null);
-      return;
+    const atualiza = () => setAgora(Date.now());
+    const id = setInterval(atualiza, 250);
+    document.addEventListener("visibilitychange", atualiza);
+    window.addEventListener("focus", atualiza);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", atualiza);
+      window.removeEventListener("focus", atualiza);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (restEndsAt === null || agora < restEndsAt) return;
+    setRestEndsAt(null);
+    setDescansoAcabou(true);
+    try {
+      navigator.vibrate?.([200, 100, 200]);
+    } catch {
+      // Sem vibração (iPhone, por exemplo): fica só o aviso na tela.
     }
-    const id = setTimeout(
-      () => setRestSecs((s) => (s !== null && s > 0 ? s - 1 : null)),
-      1000,
-    );
-    return () => clearTimeout(id);
-  }, [restSecs]);
+  }, [agora, restEndsAt]);
+
+  const restSecs = restEndsAt === null ? null : Math.max(0, Math.ceil((restEndsAt - agora) / 1000));
+
+  // Salva o treino a cada série, troca de exercício ou descanso.
+  useEffect(() => {
+    salvarTreino({ templateId: template.id, sessionStartMs, exIdx, allSets, restEndsAt });
+  }, [template.id, sessionStartMs, exIdx, allSets, restEndsAt]);
+
+  // Mantém a tela ligada durante o treino, se o aparelho permitir. Sem permissão, segue sem erro.
+  useEffect(() => {
+    let lock: WakeLockSentinel | null = null;
+    let ativo = true;
+    const pede = async () => {
+      try {
+        if (!ativo || document.visibilityState !== "visible") return;
+        lock = (await navigator.wakeLock?.request("screen")) ?? null;
+      } catch {
+        // Negado ou sem suporte: o treino continua normalmente.
+      }
+    };
+    pede();
+    const aoVoltar = () => {
+      if (document.visibilityState === "visible") pede();
+    };
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => {
+      ativo = false;
+      document.removeEventListener("visibilitychange", aoVoltar);
+      lock?.release().catch(() => {});
+    };
+  }, []);
 
   const addSet = () => {
     const load = Number(loadInput) || 0;
@@ -497,11 +543,16 @@ function ActiveSession({
       ...prev,
       [exIdx]: [...(prev[exIdx] ?? []), { reps, load }],
     }));
-    setRestSecs(config.restSeconds);
+    setRestEndsAt(config.restSeconds > 0 ? Date.now() + config.restSeconds * 1000 : null);
+    setDescansoAcabou(false);
   };
 
   const goTo = (i: number) => {
-    if (i >= 0 && i < exercises.length) setExIdx(i);
+    if (i >= 0 && i < exercises.length) {
+      setExIdx(i);
+      setRestEndsAt(null);
+      setDescansoAcabou(false);
+    }
   };
 
   const totalDoneSets = Object.values(allSets).reduce((a, sets) => a + sets.length, 0);
@@ -675,9 +726,9 @@ function ActiveSession({
             label="Faixa de reps"
           />
           <StatCircle
-            value={restSecs !== null ? formatTime(restSecs) : "—"}
+            value={descansoAcabou ? "Pronto" : restSecs !== null ? formatTime(restSecs) : "—"}
             label="Descanso"
-            accent={restSecs !== null && restSecs > 0}
+            accent={descansoAcabou || (restSecs !== null && restSecs > 0)}
           />
           <StatCircle
             value={`${doneSets.length}/${config.targetSets}`}
@@ -694,7 +745,7 @@ function ActiveSession({
             value={loadInput}
             onChange={(e) => setLoadInput(e.target.value)}
             placeholder="Quilogramas"
-            className="flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
+            className="min-w-0 w-0 flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
           />
           <input
             type="number"
@@ -702,7 +753,7 @@ function ActiveSession({
             value={repsInput}
             onChange={(e) => setRepsInput(e.target.value)}
             placeholder="Repetições"
-            className="flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
+            className="min-w-0 w-0 flex-1 rounded-xl border border-border bg-muted/20 px-3 py-3 text-center text-sm outline-none focus:border-accent"
           />
           <button
             onClick={addSet}
@@ -937,6 +988,28 @@ function WorkoutPage() {
   const [builderOpen, setBuilderOpen] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [sessionStartMs, setSessionStartMs] = useState<number>(Date.now());
+  const [inicialSessao, setInicialSessao] = useState<TreinoSalvo | null>(null);
+  const [retomado, setRetomado] = useState(false);
+
+  // Ao abrir o app, volta ao treino salvo (mesmo exercício, séries e cronômetro total).
+  // Espera as fichas chegarem da loja persistida: no primeiro render elas ainda estão vazias.
+  const restauradoRef = useRef(false);
+  useEffect(() => {
+    if (restauradoRef.current || templates.length === 0) return;
+    restauradoRef.current = true;
+    const salvo = lerTreino();
+    if (!salvo) return;
+    if (!templates.some((t) => t.id === salvo.templateId)) {
+      apagarTreino();
+      return;
+    }
+    setActiveTemplate(salvo.templateId);
+    setSessionStartMs(salvo.sessionStartMs);
+    setInicialSessao(salvo);
+    setRetomado(true);
+    setView("session");
+    setTimeout(() => setRetomado(false), 3500);
+  }, [templates]);
 
   const metaMap = useStore((s) => s.exerciseMeta ?? {});
   const profileSex = useStore((s) => s.profile.sex);
@@ -1044,6 +1117,8 @@ function WorkoutPage() {
   };
 
   const handleFinishSession = (allSets: Record<number, SessionSet[]>) => {
+    apagarTreino();
+    setInicialSessao(null);
     const tpl = templates.find((t) => t.id === activeTemplate);
     if (tpl) {
       // Read records *before* saving, so this session's sets can beat them.
@@ -1118,9 +1193,19 @@ function WorkoutPage() {
         <ActiveSession
           template={tpl}
           sessionStartMs={sessionStartMs}
-          onBack={() => setView("preview")}
+          inicial={inicialSessao ?? undefined}
+          onBack={() => {
+            apagarTreino();
+            setInicialSessao(null);
+            setView("preview");
+          }}
           onFinish={handleFinishSession}
         />
+        {retomado && (
+          <div className="pointer-events-none absolute left-1/2 top-20 z-50 -translate-x-1/2 rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-accent-foreground shadow">
+            Treino retomado
+          </div>
+        )}
       </div>
     );
   }
