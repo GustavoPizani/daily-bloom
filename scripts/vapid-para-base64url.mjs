@@ -13,7 +13,7 @@ import { createPrivateKey } from "node:crypto";
 const args = process.argv.slice(2);
 const idxSaida = args.indexOf("--saida");
 const saida = idxSaida >= 0 ? args[idxSaida + 1] : null;
-const caminho = args.find((a, i) => !a.startsWith("--") && i !== idxSaida + 1);
+const caminho = args.find((a, i) => !a.startsWith("--") && (idxSaida < 0 || i !== idxSaida + 1));
 
 if (!caminho) {
   console.error("Informe o caminho do arquivo PEM. Ex.: node scripts/vapid-para-base64url.mjs C:\\caminho\\vapid-private.pem");
