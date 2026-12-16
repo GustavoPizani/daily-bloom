@@ -11,7 +11,7 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
-import { registrarServiceWorker } from "../lib/push";
+import { garantirInscricao, registrarServiceWorker } from "../lib/push";
 
 function NotFoundComponent() {
   return (
@@ -124,6 +124,11 @@ function RootComponent() {
 
   useEffect(() => {
     registrarServiceWorker().catch(() => {});
+    // Confere a inscrição push depois de 3 s, para não competir com o carregamento (como o Real Sales).
+    const id = setTimeout(() => {
+      garantirInscricao().catch(() => {});
+    }, 3000);
+    return () => clearTimeout(id);
   }, []);
 
   return (

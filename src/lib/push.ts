@@ -59,6 +59,16 @@ export async function ativarAvisos(): Promise<{ ok: boolean; mensagem: string }>
   };
 }
 
+// Ao abrir o app (como o Real Sales faz): se o aviso já está permitido, confere a inscrição
+// do navegador e regrava no servidor. Cobre o caso de o navegador ter renovado a inscrição.
+export async function garantirInscricao(): Promise<void> {
+  if (!avisosSuportados() || Notification.permission !== "granted") return;
+  if (!VAPID_PUBLIC_KEY || !("PushManager" in window)) return;
+  const registro = await navigator.serviceWorker.ready;
+  const existente = await registro.pushManager.getSubscription();
+  if (existente) await salvarInscricao(existente);
+}
+
 // Grava a inscrição na tabela push_subscriptions (RLS: só a própria pessoa).
 // Falha silenciosa se não houver sessão: o aviso local continua funcionando.
 export async function salvarInscricao(inscricao: PushSubscription): Promise<boolean> {
