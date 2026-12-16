@@ -74,8 +74,18 @@ function depsServico(): Dependencias {
   };
 }
 
+// CORS: o app chama a função pelo navegador. A segurança é o login por token, não a origem.
+const CABECALHOS_CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 function json(corpo: unknown, status: number): Response {
-  return new Response(JSON.stringify(corpo), { status, headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(corpo), {
+    status,
+    headers: { ...CABECALHOS_CORS, "content-type": "application/json" },
+  });
 }
 
 function ehAviso(x: unknown): x is Aviso {
@@ -84,6 +94,8 @@ function ehAviso(x: unknown): x is Aviso {
 }
 
 Deno.serve(async (req) => {
+  // Pedido prévio do navegador (CORS): responde antes de qualquer outra checagem.
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CABECALHOS_CORS });
   if (req.method !== "POST") return json({ erro: "método não permitido" }, 405);
   const corpo = await req.json().catch(() => null);
 
