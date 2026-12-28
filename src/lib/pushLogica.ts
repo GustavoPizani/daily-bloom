@@ -8,9 +8,23 @@ export const LIMITE_ATRASO_AVISO_MS = 3000;
 
 export type LinhaInscricao = { user_id: string; endpoint: string; p256dh: string; auth: string };
 
-// Apaga a linha deste aparelho (desta pessoa) e insere de novo. Sem UPDATE: a tabela não tem essa permissão.
-// Se a inserção falhar, tenta uma vez mais.
+// Se a linha desta pessoa para este endpoint já existe com as mesmas chaves, não mexe em nada.
+// Senão, apaga a linha e insere de novo. Sem UPDATE: a tabela não tem essa permissão.
+// Se a inserção falhar, tenta uma vez mais. Se a leitura falhar, devolve falso sem apagar nada.
 export async function gravarInscricao(sb: SupabaseClient, linha: LinhaInscricao): Promise<boolean> {
+  try {
+    const { data, error } = await sb
+      .from("push_subscriptions")
+      .select("p256dh, auth")
+      .eq("user_id", linha.user_id)
+      .eq("endpoint", linha.endpoint)
+      .limit(1);
+    if (error || !Array.isArray(data)) return false;
+    const atual = data[0];
+    if (atual && atual.p256dh === linha.p256dh && atual.auth === linha.auth) return true;
+  } catch {
+    return false;
+  }
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     try {
       await sb.from("push_subscriptions").delete().eq("user_id", linha.user_id).eq("endpoint", linha.endpoint);

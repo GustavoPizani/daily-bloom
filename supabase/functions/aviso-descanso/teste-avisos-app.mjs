@@ -94,7 +94,42 @@ const linhaBase = { user_id: "u1", endpoint: "https://push.exemplo/aparelho-1", 
   const ok2 = await gravarInscricao(sb, linhaBase);
   confere("inscrição repetida: as duas gravações dão certo", ok1 && ok2);
   confere("inscrição repetida: continua 1 linha para o aparelho", sb.linhas.length === 1, `linhas=${sb.linhas.length}`);
-  confere("inscrição repetida: apaga antes de inserir (sem UPDATE)", sb.contagem.delete === 2 && sb.contagem.insert === 2);
+  confere("inscrição repetida: a segunda gravação não apaga nem insere (linha igual)", sb.contagem.delete === 1 && sb.contagem.insert === 1, `delete=${sb.contagem.delete} insert=${sb.contagem.insert}`);
+}
+
+// 1b) Linha igual não apaga nem insere
+{
+  const sb = clienteFalso();
+  await gravarInscricao(sb, linhaBase);
+  const antes = { ...sb.contagem };
+  const ok = await gravarInscricao(sb, linhaBase);
+  confere(
+    "linha igual: devolve true sem apagar nem inserir",
+    ok === true && sb.contagem.delete === antes.delete && sb.contagem.insert === antes.insert,
+  );
+}
+
+// 1c) Chave diferente troca a linha
+{
+  const sb = clienteFalso();
+  await gravarInscricao(sb, linhaBase);
+  const ok = await gravarInscricao(sb, { ...linhaBase, p256dh: "k2-nova", auth: "a2-nova" });
+  confere(
+    "chave diferente: troca a linha e mantém 1 registro",
+    ok === true && sb.linhas.length === 1 && sb.linhas[0].p256dh === "k2-nova" && sb.linhas[0].auth === "a2-nova",
+  );
+}
+
+// 1d) Leitura com erro não apaga nada
+{
+  const sb = clienteFalso({ erroSelect: true });
+  sb.linhas.push({ ...linhaBase });
+  const antes = { ...sb.contagem };
+  const ok = await gravarInscricao(sb, { ...linhaBase, p256dh: "k3", auth: "a3" });
+  confere(
+    "leitura com erro: devolve false e não apaga nem insere",
+    ok === false && sb.contagem.delete === antes.delete && sb.contagem.insert === antes.insert && sb.linhas.length === 1,
+  );
 }
 
 // 2) Inserção falha uma vez: tenta de novo e salva
