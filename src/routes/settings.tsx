@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { LogOut, Pause, Play, Trash2, Plus, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore } from "@/lib/store";
 import { AppleHealthSetup } from "@/components/AppleHealthSetup";
-import { ativarAvisos, avisoDeTeste, estadoAvisos, type EstadoAvisos } from "@/lib/push";
+import { ativarAvisos, avisoDeTeste, cadastradoNesteAparelho, estadoAvisos, type EstadoAvisos } from "@/lib/push";
+import { iniciarAvisoDescanso } from "@/lib/avisoDescanso";
+import { supabase } from "@/lib/supabaseClient";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({ meta: [{ title: "Ajustes — Reset" }] }),
@@ -127,6 +129,8 @@ function AvisosCard() {
   const [estado, setEstado] = useState<EstadoAvisos>(() => estadoAvisos());
   const [mensagem, setMensagem] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // null = ainda conferindo no servidor
+  const [cadastrado, setCadastrado] = useState<boolean | null>(null);
 
   const textoEstado: Record<EstadoAvisos, string> = {
     unsupported: "Este navegador não suporta avisos",
@@ -135,25 +139,65 @@ function AvisosCard() {
     denied: "Bloqueados no navegador",
   };
 
-  const ativar = async () => {
-    setOcupado(true);
-    const r = await ativarAvisos();
-    setMensagem(r.mensagem);
-    setEstado(estadoAvisos());
-    setOcupado(false);
+  const conferirCadastro = async () => {
+    setCadastrado(await cadastradoNesteAparelho());
   };
 
-  const testar = async () => {
+  useEffect(() => {
+    void conferirCadastro();
+  }, []);
+
+  // Os botões sempre voltam ao normal, mesmo se algo der erro.
+  const ativar = async () => {
     setOcupado(true);
-    const ok = await avisoDeTeste();
-    setMensagem(ok ? "Aviso de teste enviado para o aparelho." : "Ative os avisos antes de testar.");
-    setOcupado(false);
+    try {
+      const r = await ativarAvisos();
+      setMensagem(r.mensagem);
+    } catch (erro) {
+      setMensagem(`Não foi possível ativar os avisos: ${erro instanceof Error ? erro.message : String(erro)}.`);
+    } finally {
+      setEstado(estadoAvisos());
+      await conferirCadastro().catch(() => setCadastrado(false));
+      setOcupado(false);
+    }
   };
+
+  const testarLocal = async () => {
+    setOcupado(true);
+    try {
+      const ok = await avisoDeTeste();
+      setMensagem(ok ? "Aviso de teste enviado para o aparelho." : "Ative os avisos antes de testar.");
+    } catch (erro) {
+      setMensagem(`Teste local falhou: ${erro instanceof Error ? erro.message : String(erro)}.`);
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  // Pede à função um aviso em 15 s. O app não precisa ficar aberto.
+  const testarBloqueado = async () => {
+    setOcupado(true);
+    try {
+      const ok = await iniciarAvisoDescanso(supabase, 15);
+      setMensagem(
+        ok
+          ? "Bloqueie a tela agora. O aviso chega em 15 segundos."
+          : "Não foi possível agendar o aviso. Confira se você está logado e tente de novo.",
+      );
+    } catch (erro) {
+      setMensagem(`Teste com tela bloqueada falhou: ${erro instanceof Error ? erro.message : String(erro)}.`);
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const textoCadastro = cadastrado === null ? "Conferindo no servidor..." : cadastrado ? "Cadastrado neste aparelho" : "Não cadastrado";
 
   return (
     <Card className="space-y-3">
       <p className="text-sm">{textoEstado[estado]}</p>
-      <div className="flex gap-2">
+      <p className="text-sm">{textoCadastro}</p>
+      <div className="flex flex-wrap gap-2">
         <button
           onClick={ativar}
           disabled={ocupado || estado === "unsupported" || estado === "denied"}
@@ -162,11 +206,18 @@ function AvisosCard() {
           Ativar avisos
         </button>
         <button
-          onClick={testar}
+          onClick={testarLocal}
           disabled={ocupado || estado !== "granted"}
           className="flex-1 rounded-xl border border-border py-2 text-sm font-medium disabled:opacity-40"
         >
-          Testar aviso
+          Teste local
+        </button>
+        <button
+          onClick={testarBloqueado}
+          disabled={ocupado || estado !== "granted" || cadastrado !== true}
+          className="w-full rounded-xl border border-border py-2 text-sm font-medium disabled:opacity-40"
+        >
+          Testar com o celular bloqueado
         </button>
       </div>
       {mensagem && <p className="text-xs text-muted-foreground">{mensagem}</p>}

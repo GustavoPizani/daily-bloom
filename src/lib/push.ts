@@ -1,9 +1,14 @@
 // Avisos (notificações) do Reset: permissão, service worker e inscrição push do navegador.
-// Nada é enviado ao servidor daqui. A chave pública VAPID vem de VITE_VAPID_PUBLIC_KEY (vazia por padrão).
+// A inscrição vai para a tabela push_subscriptions (RLS: só a própria pessoa).
+// A chave pública VAPID vem de VITE_VAPID_PUBLIC_KEY (vazia por padrão).
+import { gravarInscricao, inscricaoExisteNoServidor } from "./pushLogica";
 
 export type EstadoAvisos = "unsupported" | "default" | "granted" | "denied";
 
 const VAPID_PUBLIC_KEY: string = import.meta.env.VITE_VAPID_PUBLIC_KEY ?? "";
+
+// Tempo máximo de espera para uma etapa do navegador. Sem isso, um botão poderia ficar travado.
+const TEMPO_LIMITE_MS = 15000;
 
 export function avisosSuportados(): boolean {
   return typeof window !== "undefined" && "serviceWorker" in navigator && "Notification" in window;
@@ -28,7 +33,38 @@ function base64ParaBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-export async function ativarAvisos(): Promise<{ ok: boolean; mensagem: string }> {
+function comTempoLimite<T>(promessa: Promise<T>, nome: string, ms = TEMPO_LIMITE_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const id = setTimeout(() => reject(new Error(`${nome} demorou demais`)), ms);
+    promessa.then(
+      (v) => {
+        clearTimeout(id);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(id);
+        reject(e);
+      },
+    );
+  });
+}
+
+function descreverErro(erro: unknown): string {
+  return erro instanceof Error ? erro.message : String(erro);
+}
+
+// Usa a inscrição que o navegador já tem; se não houver, cria uma nova com a chave pública.
+async function obterOuCriarInscricao(registro: ServiceWorkerRegistration): Promise<PushSubscription> {
+  return (
+    (await registro.pushManager.getSubscription()) ??
+    (await registro.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: base64ParaBytes(VAPID_PUBLIC_KEY) as BufferSource,
+    }))
+  );
+}
+
+async function ativarAvisosSemLimite(): Promise<{ ok: boolean; mensagem: string }> {
   if (!avisosSuportados()) return { ok: false, mensagem: "Este navegador não suporta avisos." };
 
   const permissao = await Notification.requestPermission();
@@ -36,7 +72,7 @@ export async function ativarAvisos(): Promise<{ ok: boolean; mensagem: string }>
 
   const registro = await registrarServiceWorker();
   if (!registro) return { ok: false, mensagem: "Service worker indisponível neste navegador." };
-  await navigator.serviceWorker.ready;
+  await comTempoLimite(navigator.serviceWorker.ready, "O service worker");
 
   if (!VAPID_PUBLIC_KEY) {
     return { ok: true, mensagem: "Permissão concedida. Chave VAPID ainda não configurada, então não há inscrição push." };
@@ -45,13 +81,7 @@ export async function ativarAvisos(): Promise<{ ok: boolean; mensagem: string }>
     return { ok: true, mensagem: "Permissão concedida, mas este navegador não tem push." };
   }
 
-  const inscricao =
-    (await registro.pushManager.getSubscription()) ??
-    (await registro.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: base64ParaBytes(VAPID_PUBLIC_KEY) as BufferSource,
-    }));
-
+  const inscricao = await obterOuCriarInscricao(registro);
   const salva = await salvarInscricao(inscricao);
   return {
     ok: true,
@@ -59,37 +89,85 @@ export async function ativarAvisos(): Promise<{ ok: boolean; mensagem: string }>
   };
 }
 
-// Ao abrir o app (como o Real Sales faz): se o aviso já está permitido, confere a inscrição
-// do navegador e regrava no servidor. Cobre o caso de o navegador ter renovado a inscrição.
+// Botão "Ativar avisos": nunca lança erro. Falha vira mensagem na tela.
+export async function ativarAvisos(): Promise<{ ok: boolean; mensagem: string }> {
+  try {
+    return await comTempoLimite(ativarAvisosSemLimite(), "A ativação", 30000);
+  } catch (erro) {
+    return { ok: false, mensagem: `Não foi possível ativar os avisos: ${descreverErro(erro)}.` };
+  }
+}
+
+// Ao abrir o app e depois do login: com permissão concedida, garante a inscrição deste aparelho.
+// Se o navegador não tem inscrição ainda, cria uma; se tem, regrava no servidor.
 export async function garantirInscricao(): Promise<void> {
   if (!avisosSuportados() || Notification.permission !== "granted") return;
   if (!VAPID_PUBLIC_KEY || !("PushManager" in window)) return;
-  const registro = await navigator.serviceWorker.ready;
-  const existente = await registro.pushManager.getSubscription();
-  if (existente) await salvarInscricao(existente);
+  const registro = await comTempoLimite(navigator.serviceWorker.ready, "O service worker");
+  await salvarInscricao(await obterOuCriarInscricao(registro));
 }
 
-// Grava a inscrição na tabela push_subscriptions (RLS: só a própria pessoa).
-// Falha silenciosa se não houver sessão: o aviso local continua funcionando.
+// Grava a inscrição do aparelho na tabela. Falha silenciosa se não houver sessão.
 export async function salvarInscricao(inscricao: PushSubscription): Promise<boolean> {
-  const { supabase } = await import("./supabaseClient");
-  const { data: sessao } = await supabase.auth.getSession();
-  const userId = sessao.session?.user.id;
-  if (!userId) return false;
-  const json = inscricao.toJSON();
-  const { error } = await supabase.from("push_subscriptions").upsert(
-    {
+  try {
+    const { supabase } = await import("./supabaseClient");
+    const { data: sessao } = await supabase.auth.getSession();
+    const userId = sessao.session?.user.id;
+    if (!userId) return false;
+    const json = inscricao.toJSON();
+    return await gravarInscricao(supabase, {
       user_id: userId,
       endpoint: inscricao.endpoint,
       p256dh: json.keys?.p256dh ?? "",
       auth: json.keys?.auth ?? "",
-    },
-    { onConflict: "endpoint" },
-  );
-  return !error;
+    });
+  } catch {
+    return false;
+  }
 }
 
-// Aviso local pelo service worker. Não usa servidor nem biblioteca.
+// Confere se este aparelho está cadastrado no servidor (não só no navegador).
+export async function cadastradoNesteAparelho(): Promise<boolean> {
+  try {
+    if (!avisosSuportados() || Notification.permission !== "granted" || !("PushManager" in window)) return false;
+    const registro = await navigator.serviceWorker.getRegistration();
+    if (!registro) return false;
+    const inscricao = await registro.pushManager.getSubscription();
+    if (!inscricao) return false;
+    const { supabase } = await import("./supabaseClient");
+    const { data: sessao } = await supabase.auth.getSession();
+    const userId = sessao.session?.user.id;
+    if (!userId) return false;
+    return await inscricaoExisteNoServidor(supabase, userId, inscricao.endpoint);
+  } catch {
+    return false;
+  }
+}
+
+// Aviso local pelo service worker (app aberto). Não usa servidor. Devolve false se não conseguir mostrar.
+export async function avisoLocalDescanso(): Promise<boolean> {
+  try {
+    if (!avisosSuportados() || Notification.permission !== "granted") return false;
+    const registro = await comTempoLimite(navigator.serviceWorker.ready, "O service worker", 3000);
+    // "vibrate" existe nos navegadores, mas não está no tipo NotificationOptions do TypeScript.
+    const opcoes = {
+      body: "Hora da próxima série.",
+      icon: "/icon.svg",
+      badge: "/icon.svg",
+      vibrate: [200, 100, 200],
+      requireInteraction: true,
+      renotify: true,
+      tag: "descanso",
+      data: { url: "/workout" },
+    };
+    await registro.showNotification("Reset: descanso acabou", opcoes as NotificationOptions);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Aviso local de teste (botão "Teste local").
 export async function avisoDeTeste(): Promise<boolean> {
   if (!avisosSuportados() || Notification.permission !== "granted") return false;
   const registro = await navigator.serviceWorker.ready;

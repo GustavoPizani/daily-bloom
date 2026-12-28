@@ -31,7 +31,8 @@ import { KCAL_SOURCE_LABEL } from "@/lib/health";
 import { PRESETS, PRESET_SWAPS, buildPreset } from "@/lib/presets";
 import { iniciarAvisoDescanso, cancelarAvisoDescanso } from "@/lib/avisoDescanso";
 import { supabase } from "@/lib/supabaseClient";
-import { estadoAvisos } from "@/lib/push";
+import { estadoAvisos, avisoLocalDescanso } from "@/lib/push";
+import { aoFimDoDescanso } from "@/lib/pushLogica";
 
 // Avisos com app fechado: só quando o aparelho já deu permissão. Sem rede ou sem função, nada acontece na tela.
 function avisarFimDescanso(segundos: number) {
@@ -39,9 +40,9 @@ function avisarFimDescanso(segundos: number) {
   void iniciarAvisoDescanso(supabase, segundos);
 }
 
-function cancelarAvisoDescansoAtual() {
-  if (estadoAvisos() !== "granted") return;
-  void cancelarAvisoDescanso(supabase);
+function cancelarAvisoDescansoAtual(): Promise<unknown> {
+  if (estadoAvisos() !== "granted") return Promise.resolve(false);
+  return cancelarAvisoDescanso(supabase);
 }
 import { estimateWorkoutMinutes } from "@/lib/gym/duration";
 import {
@@ -510,14 +511,22 @@ function ActiveSession({
 
   useEffect(() => {
     if (restEndsAt === null || agora < restEndsAt) return;
+    // Zera o horário antes de qualquer coisa: o aviso sai uma única vez, mesmo com várias leituras.
+    const atrasoMs = agora - restEndsAt;
+    const visivel = document.visibilityState === "visible";
     setRestEndsAt(null);
     setDescansoAcabou(true);
-    cancelarAvisoDescansoAtual(); // o app já avisou na tela: o push não precisa sair
     try {
       navigator.vibrate?.([200, 100, 200]);
     } catch {
       // Sem vibração (iPhone, por exemplo): fica só o aviso na tela.
     }
+    // Com o app na tela: aviso local e, só se ele saiu, cancela o push para não vir em dobro.
+    // Voltou do segundo plano atrasado: o push já saiu, então não mostra nada aqui.
+    void aoFimDoDescanso(
+      { visivel, atrasoMs },
+      { mostrarLocal: avisoLocalDescanso, cancelarPush: cancelarAvisoDescansoAtual },
+    );
   }, [agora, restEndsAt]);
 
   const restSecs = restEndsAt === null ? null : Math.max(0, Math.ceil((restEndsAt - agora) / 1000));

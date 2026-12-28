@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { supabase } from "./supabaseClient";
+import { garantirInscricao } from "./push";
 
 export type Todo = {
   id: string;
@@ -659,10 +660,12 @@ export async function initAuth() {
   }
   useStore.setState({ sessionLoaded: true });
 
-  supabase.auth.onAuthStateChange((_event, session) => {
+  supabase.auth.onAuthStateChange((event, session) => {
     const su = session?.user;
     if (su) {
       useStore.setState({ user: toUser(su, su.email ?? "") });
+      // Depois do login, garante a inscrição deste aparelho (sem bloquear a tela).
+      if (event === "SIGNED_IN") garantirInscricao().catch(() => {});
     } else {
       cloudReady = false;
       useStore.setState({ user: null });
