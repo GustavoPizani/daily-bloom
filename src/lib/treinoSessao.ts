@@ -109,6 +109,19 @@ export function progresso(s: Sessao, item: ItemSessao): { feitas: number; alvo: 
   return { feitas, alvo, pct };
 }
 
+// Valores iniciais dos campos de carga e repetições ao abrir um exercício.
+// Com série feita nele, mostra a última (para não perder o que foi digitado).
+// Sem série, mostra a meta. Carga zero deixa o campo vazio.
+export function camposIniciais(
+  feitas: SerieFeita[],
+  meta: { load: number; reps: number },
+): { carga: string; reps: string } {
+  const ultima = feitas[feitas.length - 1];
+  const carga = ultima ? ultima.load : meta.load;
+  const reps = ultima ? ultima.reps : meta.reps;
+  return { carga: carga > 0 ? String(carga) : "", reps: String(reps) };
+}
+
 // Percentual do treino inteiro, só com os exercícios da lista.
 export function progressoTotal(s: Sessao): number {
   const lista = ativos(s);

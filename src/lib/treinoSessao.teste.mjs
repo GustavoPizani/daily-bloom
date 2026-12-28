@@ -19,6 +19,7 @@ import {
   sessaoValida,
   ativos,
   seriesDo,
+  camposIniciais,
 } from "./treinoSessao.ts";
 
 let falhas = 0;
@@ -264,6 +265,17 @@ caso("progressão da ficha (faixa de reps e tipo) continua valendo na sessão", 
   assert.equal(s.itens[0].config.increment, 5);
   const f = paraFicha(s);
   assert.equal(f.configs.Remada.repMin, 8);
+});
+
+caso("campos ao abrir: sem série usa a meta; com séries usa a última; carga 0 deixa vazio", () => {
+  // Sem série: meta (como antes)
+  assert.deepEqual(camposIniciais([], { load: 40, reps: 10 }), { carga: "40", reps: "10" });
+  // Com séries: última série, não a meta
+  assert.deepEqual(camposIniciais([serie(8, 40), serie(6, 45)], { load: 40, reps: 10 }), { carga: "45", reps: "6" });
+  // Última série com carga 0 (peso corporal): campo de carga vazio, reps da última
+  assert.deepEqual(camposIniciais([serie(12, 0)], { load: 20, reps: 10 }), { carga: "", reps: "12" });
+  // Meta com carga 0 e sem série: vazio
+  assert.deepEqual(camposIniciais([], { load: 0, reps: 12 }), { carga: "", reps: "12" });
 });
 
 for (const [nome, fn] of casos) {

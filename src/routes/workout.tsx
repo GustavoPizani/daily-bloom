@@ -25,6 +25,7 @@ import {
   type Sessao,
   type ItemSessao,
   type ResultadoEdicao,
+  camposIniciais,
 } from "@/lib/treinoSessao";
 import {
   BODY_GROUPS,
@@ -512,15 +513,16 @@ function TelaExercicio({
     [prescription.load, barbell, meta],
   );
 
-  // Ao trocar de exercício, os campos voltam para a meta dele.
+  // Ao abrir o exercício, os campos mostram a última série feita nele (ou a meta, se não há série).
   const prescriptionRef = useRef(prescription);
   useEffect(() => {
     prescriptionRef.current = prescription;
   });
   useEffect(() => {
     const p = prescriptionRef.current;
-    setLoadInput(p.load > 0 ? String(p.load) : "");
-    setRepsInput(String(p.reps));
+    const campos = camposIniciais(doneSets, { load: p.load, reps: p.reps });
+    setLoadInput(campos.carga);
+    setRepsInput(campos.reps);
     setShowWarmup(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
