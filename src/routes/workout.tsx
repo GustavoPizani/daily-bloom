@@ -1,10 +1,31 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Plus, X, Search, Loader2, ChevronLeft, Check, Trash2, Timer, Pencil, Copy, Trophy, ChevronDown, TrendingUp, TrendingDown } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, X, Search, Loader2, ChevronLeft, Check, Trash2, Timer, Pencil, Copy, Trophy, ChevronDown, TrendingUp, TrendingDown, GripVertical, ArrowUp, ArrowDown, ArrowLeftRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AppShell, Card, Section } from "@/components/AppShell";
 import { useStore, todayKey, type WorkoutTemplate, type ExerciseConfig, type ExerciseMeta, type ProgressionPolicy } from "@/lib/store";
 import { resolveMetaForNames } from "@/lib/freeExerciseDb";
-import { salvarTreino, lerTreino, apagarTreino, type TreinoSalvo } from "@/lib/treinoEmAndamento";
+import { salvarTreino, lerTreinoBruto, restaurarTreino, apagarTreino } from "@/lib/treinoEmAndamento";
+import {
+  sessaoDeFicha,
+  abrirExercicio,
+  ativos,
+  progresso,
+  progressoTotal,
+  seriesDo,
+  seriesFaltando,
+  vizinho,
+  reordenar,
+  mover,
+  remover,
+  trocar,
+  adicionar,
+  resumoFinal,
+  paraFicha,
+  itemPorId,
+  type Sessao,
+  type ItemSessao,
+  type ResultadoEdicao,
+} from "@/lib/treinoSessao";
 import {
   BODY_GROUPS,
   displayName,
@@ -31,8 +52,7 @@ import { KCAL_SOURCE_LABEL } from "@/lib/health";
 import { PRESETS, PRESET_SWAPS, buildPreset } from "@/lib/presets";
 import { iniciarAvisoDescanso, cancelarAvisoDescanso } from "@/lib/avisoDescanso";
 import { supabase } from "@/lib/supabaseClient";
-import { estadoAvisos, avisoLocalDescanso } from "@/lib/push";
-import { aoFimDoDescanso } from "@/lib/pushLogica";
+import { estadoAvisos } from "@/lib/push";
 
 // Avisos com app fechado: só quando o aparelho já deu permissão. Sem rede ou sem função, nada acontece na tela.
 function avisarFimDescanso(segundos: number) {
@@ -406,38 +426,75 @@ function TemplateCard({
   );
 }
 
-// ─── active session ────────────────────────────────────────────────────────────
+// ─── treino em andamento: lista, exercício, edição ────────────────────────────
 
-function ActiveSession({
-  template,
-  sessionStartMs,
-  inicial,
-  onBack,
-  onFinish,
+// Altura fixa de cada linha na edição (o arrastar depende dela).
+const ALTURA_LINHA = 116;
+
+type Botao = { rotulo: string; onClick: () => void; principal?: boolean; perigo?: boolean };
+type DialogoSpec = { titulo: string; texto?: string; botoes: Botao[] };
+
+function Dialogo({ spec, onFechar }: { spec: DialogoSpec; onFechar: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm" onClick={onFechar}>
+      <div className="w-full max-w-sm rounded-2xl border border-border bg-background p-5" onClick={(e) => e.stopPropagation()}>
+        <h3 className="font-display text-lg font-bold">{spec.titulo}</h3>
+        {spec.texto && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{spec.texto}</p>}
+        <div className="mt-5 flex flex-col gap-2">
+          {spec.botoes.map((b, i) => (
+            <button
+              key={i}
+              onClick={b.onClick}
+              className={`min-h-11 rounded-xl py-3 text-sm font-semibold ${
+                b.principal
+                  ? "bg-accent text-accent-foreground"
+                  : b.perigo
+                  ? "border border-destructive text-destructive"
+                  : "border border-border text-foreground"
+              }`}
+            >
+              {b.rotulo}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Tela de um exercício (a antiga tela de treino), com seta de volta para a lista.
+function TelaExercicio({
+  sessao,
+  item,
+  elapsed,
+  agora,
+  setSessao,
+  onLista,
+  onAgendarAviso,
 }: {
-  template: WorkoutTemplate;
-  sessionStartMs: number;
-  inicial?: TreinoSalvo;
-  onBack: () => void;
-  onFinish: (allSets: Record<number, SessionSet[]>) => void;
+  sessao: Sessao;
+  item: ItemSessao;
+  elapsed: number;
+  agora: number;
+  setSessao: (fn: (s: Sessao) => Sessao) => void;
+  onLista: () => void;
+  onAgendarAviso: (segundos: number) => void;
 }) {
   const workouts = useStore((s) => s.workouts);
   const metaMap = useStore((s) => s.exerciseMeta ?? {});
 
-  const [exIdx, setExIdx] = useState(inicial?.exIdx ?? 0);
   const [showWarmup, setShowWarmup] = useState(false);
-  const [allSets, setAllSets] = useState<Record<number, SessionSet[]>>(inicial?.allSets ?? {});
-  const [restEndsAt, setRestEndsAt] = useState<number | null>(inicial?.restEndsAt ?? null);
-  const [descansoAcabou, setDescansoAcabou] = useState(false);
-  const [agora, setAgora] = useState(() => Date.now());
-  const [elapsed, setElapsed] = useState(0);
   const [loadInput, setLoadInput] = useState("");
   const [repsInput, setRepsInput] = useState("");
 
-  const { exercises, configs = {} } = template;
-  const currentName = exercises[exIdx] ?? "";
-  const config: ExerciseConfig = configs[currentName] ?? DEFAULT_CONFIG;
-  const doneSets = allSets[exIdx] ?? [];
+  const currentName = item.nome;
+  const config = item.config as ExerciseConfig;
+  const doneSets: SessionSet[] = seriesDo(sessao, item.id);
+  const restEndsAt = sessao.restEndsAt;
+  const descansoAcabou = restEndsAt !== null && agora >= restEndsAt;
+  const restSecs = restEndsAt === null ? null : Math.max(0, Math.ceil((restEndsAt - agora) / 1000));
+  const lista = ativos(sessao);
+  const posicao = lista.findIndex((i) => i.id === item.id);
 
   const meta: ExerciseMeta | undefined = metaMap[currentName];
   const images = useExerciseImages(currentName);
@@ -455,21 +512,18 @@ function ActiveSession({
     [prescription.load, barbell, meta],
   );
 
-  // Track the latest prescription in a ref so the exIdx effect can read it
-  // without re-running (we only want to reset inputs on navigation)
+  // Ao trocar de exercício, os campos voltam para a meta dele.
   const prescriptionRef = useRef(prescription);
   useEffect(() => {
     prescriptionRef.current = prescription;
   });
-
-  // Reset inputs when navigating to a different exercise
   useEffect(() => {
     const p = prescriptionRef.current;
     setLoadInput(p.load > 0 ? String(p.load) : "");
     setRepsInput(String(p.reps));
     setShowWarmup(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [exIdx]);
+  }, [item.id]);
 
   const plates = barbell ? barbellPlates(Number(loadInput) || 0) : null;
 
@@ -487,113 +541,35 @@ function ActiveSession({
     };
   }, [meta?.catalogId]);
 
-  // Elapsed timer
-  useEffect(() => {
-    const id = setInterval(
-      () => setElapsed(Math.floor((Date.now() - sessionStartMs) / 1000)),
-      1000,
-    );
-    return () => clearInterval(id);
-  }, [sessionStartMs]);
-
-  // Descanso por horário final: a contagem sai de Date.now(), então funciona depois de bloquear o aparelho.
-  useEffect(() => {
-    const atualiza = () => setAgora(Date.now());
-    const id = setInterval(atualiza, 250);
-    document.addEventListener("visibilitychange", atualiza);
-    window.addEventListener("focus", atualiza);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", atualiza);
-      window.removeEventListener("focus", atualiza);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (restEndsAt === null || agora < restEndsAt) return;
-    // Zera o horário antes de qualquer coisa: o aviso sai uma única vez, mesmo com várias leituras.
-    const atrasoMs = agora - restEndsAt;
-    const visivel = document.visibilityState === "visible";
-    setRestEndsAt(null);
-    setDescansoAcabou(true);
-    try {
-      navigator.vibrate?.([200, 100, 200]);
-    } catch {
-      // Sem vibração (iPhone, por exemplo): fica só o aviso na tela.
-    }
-    // Com o app na tela: aviso local e, só se ele saiu, cancela o push para não vir em dobro.
-    // Voltou do segundo plano atrasado: o push já saiu, então não mostra nada aqui.
-    void aoFimDoDescanso(
-      { visivel, atrasoMs },
-      { mostrarLocal: avisoLocalDescanso, cancelarPush: cancelarAvisoDescansoAtual },
-    );
-  }, [agora, restEndsAt]);
-
-  const restSecs = restEndsAt === null ? null : Math.max(0, Math.ceil((restEndsAt - agora) / 1000));
-
-  // Salva o treino a cada série, troca de exercício ou descanso.
-  useEffect(() => {
-    salvarTreino({ templateId: template.id, sessionStartMs, exIdx, allSets, restEndsAt });
-  }, [template.id, sessionStartMs, exIdx, allSets, restEndsAt]);
-
-  // Mantém a tela ligada durante o treino, se o aparelho permitir. Sem permissão, segue sem erro.
-  useEffect(() => {
-    let lock: WakeLockSentinel | null = null;
-    let ativo = true;
-    const pede = async () => {
-      try {
-        if (!ativo || document.visibilityState !== "visible") return;
-        lock = (await navigator.wakeLock?.request("screen")) ?? null;
-      } catch {
-        // Negado ou sem suporte: o treino continua normalmente.
-      }
-    };
-    pede();
-    const aoVoltar = () => {
-      if (document.visibilityState === "visible") pede();
-    };
-    document.addEventListener("visibilitychange", aoVoltar);
-    return () => {
-      ativo = false;
-      document.removeEventListener("visibilitychange", aoVoltar);
-      lock?.release().catch(() => {});
-    };
-  }, []);
-
   const addSet = () => {
     const load = Number(loadInput) || 0;
     const reps = Number(repsInput) || prescription.reps;
-    setAllSets((prev) => ({
-      ...prev,
-      [exIdx]: [...(prev[exIdx] ?? []), { reps, load }],
+    const agoraSerie = Date.now();
+    setSessao((s) => ({
+      ...s,
+      feitas: { ...s.feitas, [item.id]: [...seriesDo(s, item.id), { reps, load }] },
+      restEndsAt: config.restSeconds > 0 ? agoraSerie + config.restSeconds * 1000 : null,
     }));
-    setRestEndsAt(config.restSeconds > 0 ? Date.now() + config.restSeconds * 1000 : null);
-    setDescansoAcabou(false);
-    if (config.restSeconds > 0) avisarFimDescanso(config.restSeconds);
+    if (config.restSeconds > 0) onAgendarAviso(config.restSeconds);
   };
 
-  const goTo = (i: number) => {
-    if (i >= 0 && i < exercises.length) {
-      setExIdx(i);
-      if (restEndsAt !== null) cancelarAvisoDescansoAtual(); // trocou de exercício: o descanso acabou
-      setRestEndsAt(null);
-      setDescansoAcabou(false);
-    }
+  const irPara = (id: string | null) => {
+    if (!id) return;
+    setSessao((s) => abrirExercicio(s, id));
   };
 
-  const totalDoneSets = Object.values(allSets).reduce((a, sets) => a + sets.length, 0);
+  const totalDoneSets = Object.values(sessao.feitas).reduce((a, sets) => a + sets.length, 0);
   const sessionXp = totalDoneSets * XP.set + (totalDoneSets > 0 ? XP.workoutDay : 0);
+  const anterior = vizinho(sessao, item.id, -1);
+  const proximo = vizinho(sessao, item.id, 1);
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-border/40 px-4 pt-[env(safe-area-inset-top)] pb-0">
-        <button
-          onClick={onBack}
-          className="flex items-center gap-1 py-3.5 text-muted-foreground hover:text-foreground"
-        >
+        <button onClick={onLista} className="flex min-h-11 items-center gap-1 py-3.5 text-muted-foreground hover:text-foreground">
           <ChevronLeft className="h-5 w-5" />
-          <span className="text-sm">{template.name}</span>
+          <span className="text-sm">Lista</span>
         </button>
         <div className="flex items-center gap-1.5 text-muted-foreground">
           <Timer className="h-4 w-4" />
@@ -605,43 +581,31 @@ function ActiveSession({
       <div className="flex-1 overflow-y-auto">
         {/* Progress dots */}
         <div className="flex flex-wrap items-center justify-center gap-1.5 px-4 pt-4 pb-1">
-          {exercises.map((_, i) => {
-            const done = (allSets[i] ?? []).length;
-            const tgt = (configs[exercises[i]] ?? DEFAULT_CONFIG).targetSets;
-            const complete = done >= tgt;
+          {lista.map((ex, i) => {
+            const p = progresso(sessao, ex);
             return (
               <button
-                key={i}
-                onClick={() => goTo(i)}
+                key={ex.id}
+                onClick={() => irPara(ex.id)}
                 className={`h-2 rounded-full transition-all ${
-                  i === exIdx
-                    ? "w-6 bg-accent"
-                    : complete
-                    ? "w-2 bg-accent/70"
-                    : done > 0
-                    ? "w-2 bg-accent/30"
-                    : "w-2 bg-border"
+                  ex.id === item.id ? "w-6 bg-accent" : p.feitas >= p.alvo ? "w-2 bg-accent/70" : p.feitas > 0 ? "w-2 bg-accent/30" : "w-2 bg-border"
                 }`}
+                aria-label={`Exercício ${i + 1}`}
               />
             );
           })}
         </div>
 
         <p className="pb-2 text-center text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-          {exIdx + 1} / {exercises.length}
+          {posicao + 1} / {lista.length}
         </p>
 
         {/* Exercise image */}
-        <div
-          className="mx-4 flex items-center justify-center overflow-hidden rounded-2xl"
-          style={{ height: 210, background: frameBg(images) }}
-        >
+        <div className="mx-4 flex items-center justify-center overflow-hidden rounded-2xl" style={{ height: 210, background: frameBg(images) }}>
           {images.length > 0 ? (
             <ExerciseFrames images={images} alt={currentName} className="h-full w-full" />
           ) : (
-            <span className="text-5xl font-bold text-black/20">
-              {currentName[0]?.toUpperCase()}
-            </span>
+            <span className="text-5xl font-bold text-black/20">{currentName[0]?.toUpperCase()}</span>
           )}
         </div>
 
@@ -679,7 +643,7 @@ function ActiveSession({
           <div className="mx-4 mt-3 rounded-xl border border-border/50 bg-card/60">
             <button
               onClick={() => setShowHowTo((v) => !v)}
-              className="flex w-full items-center justify-between px-3 py-2 text-[11px] uppercase tracking-wider text-muted-foreground"
+              className="flex min-h-11 w-full items-center justify-between px-3 py-2 text-[11px] uppercase tracking-wider text-muted-foreground"
             >
               Como fazer
               <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showHowTo ? "rotate-180" : ""}`} />
@@ -704,7 +668,7 @@ function ActiveSession({
               <div className="rounded-xl border border-border/50 bg-card/60">
                 <button
                   onClick={() => setShowWarmup((v) => !v)}
-                  className="flex w-full items-center justify-between px-3 py-2 text-[11px] uppercase tracking-wider text-muted-foreground"
+                  className="flex min-h-11 w-full items-center justify-between px-3 py-2 text-[11px] uppercase tracking-wider text-muted-foreground"
                 >
                   Aquecimento sugerido ({warmups.length})
                   <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showWarmup ? "rotate-180" : ""}`} />
@@ -756,11 +720,7 @@ function ActiveSession({
             label="Descanso"
             accent={descansoAcabou || (restSecs !== null && restSecs > 0)}
           />
-          <StatCircle
-            value={`${doneSets.length}/${config.targetSets}`}
-            label="Conjuntos feitos"
-            accent={doneSets.length >= config.targetSets}
-          />
+          <StatCircle value={`${doneSets.length}/${config.targetSets}`} label="Conjuntos feitos" accent={doneSets.length >= config.targetSets} />
         </div>
 
         {/* Set inputs */}
@@ -783,6 +743,7 @@ function ActiveSession({
           />
           <button
             onClick={addSet}
+            aria-label="Registrar série"
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground active:scale-95 transition-transform"
           >
             <Plus className="h-5 w-5" />
@@ -792,9 +753,7 @@ function ActiveSession({
         {/* Session history */}
         {doneSets.length > 0 && (
           <div className="px-5 pt-5 pb-2">
-            <p className="mb-2 text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-              Histórico da sessão
-            </p>
+            <p className="mb-2 text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Histórico da sessão</p>
             <div className="space-y-2">
               {doneSets.map((s, i) => {
                 const e1rm = estimate1RM(s.load, s.reps);
@@ -804,9 +763,7 @@ function ActiveSession({
                     key={i}
                     className={`flex items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm ${pr ? "border-accent/60 glow-accent" : "border-border/40"}`}
                   >
-                    <span className="w-14 text-[10px] uppercase tracking-wider text-muted-foreground">
-                      Série {i + 1}
-                    </span>
+                    <span className="w-14 text-[10px] uppercase tracking-wider text-muted-foreground">Série {i + 1}</span>
                     <span className="flex-1 font-medium">
                       {s.load > 0 ? `${s.load} kg` : "—"} × {s.reps} reps
                       {e1rm !== null && <span className="ml-2 text-[10px] text-muted-foreground">1RM ~{e1rm}</span>}
@@ -832,32 +789,377 @@ function ActiveSession({
       {/* Navigation */}
       <div className="flex items-center gap-3 border-t border-border/40 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <button
-          onClick={() => goTo(exIdx - 1)}
-          disabled={exIdx === 0}
-          className="flex-1 rounded-xl border border-border py-3 text-sm font-medium text-muted-foreground disabled:opacity-30 hover:text-foreground"
+          onClick={() => irPara(anterior)}
+          disabled={!anterior}
+          className="min-h-11 flex-1 rounded-xl border border-border py-3 text-sm font-medium text-muted-foreground disabled:opacity-30 hover:text-foreground"
         >
           ← Anterior
         </button>
-        <div className="shrink-0 text-center text-[10px] uppercase tracking-wider text-muted-foreground px-1">
+        <div className="shrink-0 px-1 text-center text-[10px] uppercase tracking-wider text-muted-foreground">
           {totalDoneSets} séries
           <p className="font-display text-sm font-bold normal-case text-xp">+{sessionXp} XP</p>
         </div>
-        {exIdx < exercises.length - 1 ? (
-          <button
-            onClick={() => goTo(exIdx + 1)}
-            className="flex-1 rounded-xl bg-accent py-3 text-sm font-semibold text-accent-foreground"
-          >
+        {proximo ? (
+          <button onClick={() => irPara(proximo)} className="min-h-11 flex-1 rounded-xl bg-accent py-3 text-sm font-semibold text-accent-foreground">
             Próximo →
           </button>
         ) : (
-          <button
-            onClick={() => onFinish(allSets)}
-            className="flex-1 rounded-xl bg-accent py-3 text-sm font-semibold text-accent-foreground"
-          >
-            Finalizar
+          <button onClick={onLista} className="min-h-11 flex-1 rounded-xl bg-accent py-3 text-sm font-semibold text-accent-foreground">
+            Ver lista
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+// Lista do treino em andamento: tempo, edição, progresso de cada exercício e terminar.
+function TelaLista({
+  nomeFicha,
+  sessao,
+  elapsed,
+  agora,
+  onPainel,
+  onEditar,
+  onAbrir,
+  onTerminar,
+}: {
+  nomeFicha: string;
+  sessao: Sessao;
+  elapsed: number;
+  agora: number;
+  onPainel: () => void;
+  onEditar: () => void;
+  onAbrir: (id: string) => void;
+  onTerminar: () => void;
+}) {
+  const pct = progressoTotal(sessao);
+  const restSecs = sessao.restEndsAt === null ? null : Math.max(0, Math.ceil((sessao.restEndsAt - agora) / 1000));
+  const descansoAcabou = sessao.restEndsAt !== null && agora >= sessao.restEndsAt;
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex items-center justify-between border-b border-border/40 px-4 pt-[env(safe-area-inset-top)]">
+        <button onClick={onPainel} className="flex min-h-11 items-center gap-1 py-3.5 text-muted-foreground hover:text-foreground">
+          <ChevronLeft className="h-5 w-5" />
+          <span className="text-sm">Treinos</span>
+        </button>
+        <div className="flex items-center gap-1.5 text-muted-foreground">
+          <Timer className="h-4 w-4" />
+          <span className="font-mono text-sm font-medium text-foreground">{formatTime(elapsed)}</span>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-4 pb-4 pt-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Em andamento</p>
+            <h2 className="truncate font-display text-2xl font-bold leading-tight">{nomeFicha}</h2>
+          </div>
+          <button
+            onClick={onEditar}
+            aria-label="Editar treino"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border text-muted-foreground hover:text-foreground"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-border/50 bg-card/60 p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-xs uppercase tracking-wider text-muted-foreground">Treino</p>
+            <p className="font-display text-2xl font-bold text-accent">{pct}%</p>
+          </div>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+            <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
+          </div>
+          {sessao.restEndsAt !== null && (
+            <p className="mt-3 text-sm">
+              <span className="text-muted-foreground">Descanso </span>
+              <span className="font-mono font-medium">{descansoAcabou ? "pronto" : formatTime(restSecs ?? 0)}</span>
+            </p>
+          )}
+        </div>
+
+        <div className="mt-4 space-y-2">
+          {ativos(sessao).map((item) => {
+            const p = progresso(sessao, item);
+            return (
+              <button
+                key={item.id}
+                onClick={() => onAbrir(item.id)}
+                className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-border/50 bg-card/60 p-3 text-left active:scale-[0.99]"
+              >
+                <ExerciseThumbnail name={item.nome} size={48} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{item.nome}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {item.config.targetSets} × {item.config.targetReps} reps · {p.feitas}/{p.alvo} séries
+                  </p>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full bg-accent" style={{ width: `${p.pct}%` }} />
+                  </div>
+                </div>
+                <span className="w-10 text-right font-display text-sm font-bold">{p.pct}%</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="border-t border-border/40 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <button onClick={onTerminar} className="min-h-11 w-full rounded-xl bg-accent py-3 text-sm font-semibold text-accent-foreground">
+          Terminar treino
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Edição do treino. Trabalha numa cópia (rascunho): X sai sem mudar nada. Salvar pergunta o alcance.
+function TelaEditar({
+  nomeFicha,
+  sessao,
+  elapsed,
+  onCancelar,
+  onSalvar,
+}: {
+  nomeFicha: string;
+  sessao: Sessao;
+  elapsed: number;
+  onCancelar: () => void;
+  onSalvar: (rascunho: Sessao, naFicha: boolean) => void;
+}) {
+  const cacheMeta = useStore((s) => s.cacheExerciseMeta);
+  const cacheGif = useStore((s) => s.cacheExerciseGif);
+
+  const [rascunho, setRascunho] = useState<Sessao>(sessao);
+  const [biblioteca, setBiblioteca] = useState<null | { modo: "adicionar" } | { modo: "trocar"; id: string }>(null);
+  const [dialogo, setDialogo] = useState<DialogoSpec | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [arrasto, setArrasto] = useState<{ id: string; startY: number; dy: number; de: number; para: number } | null>(null);
+
+  const itens = ativos(rascunho);
+  const nomesAtivos = itens.map((i) => i.nome);
+
+  const aplicar = (res: ResultadoEdicao) => {
+    if (!res.sessao) return setErro(res.erro);
+    setErro(null);
+    setRascunho(res.sessao);
+  };
+
+  const registrar = (exs: CatalogExercise[]) => {
+    const metas: Record<string, ExerciseMeta> = {};
+    exs.forEach((ex) => {
+      const name = displayName(ex);
+      if (ex.img?.[0]) cacheGif(name, ex.img[0]);
+      metas[name] = metaFromCatalog(ex);
+    });
+    cacheMeta(metas);
+  };
+
+  const pedeRemover = (item: ItemSessao) => {
+    const n = seriesDo(rascunho, item.id).length;
+    const fazer = () => {
+      setDialogo(null);
+      aplicar(remover(rascunho, item.id));
+    };
+    if (n === 0) return fazer();
+    setDialogo({
+      titulo: "Remover exercício?",
+      texto: `${item.nome} tem ${n} série(s) feita(s). Elas continuam no resumo do treino, mas o exercício sai da lista.`,
+      botoes: [
+        { rotulo: "Remover", perigo: true, onClick: fazer },
+        { rotulo: "Cancelar", onClick: () => setDialogo(null) },
+      ],
+    });
+  };
+
+  const pedeTrocar = (id: string, nome: string) => {
+    const item = rascunho.itens.find((i) => i.id === id);
+    if (!item) return;
+    const fazer = () => {
+      setDialogo(null);
+      aplicar(trocar(rascunho, id, nome));
+    };
+    const n = seriesDo(rascunho, id).length;
+    if (n === 0) return fazer();
+    setDialogo({
+      titulo: "Trocar exercício?",
+      texto: `${item.nome} tem ${n} série(s) feita(s). Elas ficam registradas nele, e ${nome} entra no lugar.`,
+      botoes: [
+        { rotulo: "Trocar", perigo: true, onClick: fazer },
+        { rotulo: "Cancelar", onClick: () => setDialogo(null) },
+      ],
+    });
+  };
+
+  const aoEscolherNaBiblioteca = (exs: CatalogExercise[]) => {
+    const modo = biblioteca;
+    setBiblioteca(null);
+    if (!modo || exs.length === 0) return;
+    registrar(exs);
+    if (modo.modo === "trocar") return pedeTrocar(modo.id, displayName(exs[0]));
+    const nomes = exs.map(displayName);
+    const antes = rascunho;
+    const depois = adicionar(rascunho, nomes);
+    if (depois === antes) return setErro("Esses exercícios já estão na lista.");
+    setErro(null);
+    setRascunho(depois);
+  };
+
+  const pedeSalvar = () => {
+    setDialogo({
+      titulo: "Salvar as mudanças?",
+      texto: "Só hoje muda só este treino. Na ficha também troca a ficha para as próximas vezes.",
+      botoes: [
+        { rotulo: "Só hoje", principal: true, onClick: () => { setDialogo(null); onSalvar(rascunho, false); } },
+        { rotulo: "Na ficha também", onClick: () => { setDialogo(null); onSalvar(rascunho, true); } },
+        { rotulo: "Cancelar", onClick: () => setDialogo(null) },
+      ],
+    });
+  };
+
+  // Arrastar pela alça (ponteiro). Os botões Subir e Descer fazem o mesmo.
+  const aoApertarAlca = (e: ReactPointerEvent, index: number, id: string) => {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setArrasto({ id, startY: e.clientY, dy: 0, de: index, para: index });
+  };
+  const aoMoverAlca = (e: ReactPointerEvent) => {
+    if (!arrasto) return;
+    const dy = e.clientY - arrasto.startY;
+    const para = Math.min(itens.length - 1, Math.max(0, arrasto.de + Math.round(dy / ALTURA_LINHA)));
+    setArrasto({ ...arrasto, dy, para });
+  };
+  const aoSoltarAlca = () => {
+    if (!arrasto) return;
+    const ids = itens.map((i) => i.id);
+    const [movido] = ids.splice(arrasto.de, 1);
+    ids.splice(arrasto.para, 0, movido);
+    const { de, para } = arrasto;
+    setArrasto(null);
+    if (para !== de) setRascunho((r) => reordenar(r, ids));
+  };
+  const deslocamento = (j: number) => {
+    if (!arrasto) return 0;
+    if (j === arrasto.de) return arrasto.dy;
+    if (arrasto.de < j && j <= arrasto.para) return -ALTURA_LINHA;
+    if (arrasto.para <= j && j < arrasto.de) return ALTURA_LINHA;
+    return 0;
+  };
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
+      <div className="flex items-center justify-between border-b border-border/40 px-4 pt-[env(safe-area-inset-top)]">
+        <button onClick={onCancelar} aria-label="Sair sem salvar" className="flex h-11 w-11 items-center justify-center text-muted-foreground hover:text-foreground">
+          <X className="h-5 w-5" />
+        </button>
+        <div className="min-w-0 px-2 text-center">
+          <p className="text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Editar treino</p>
+          <p className="truncate text-sm font-medium">{nomeFicha}</p>
+        </div>
+        <div className="flex items-center gap-1.5 text-muted-foreground">
+          <Timer className="h-4 w-4" />
+          <span className="font-mono text-sm font-medium text-foreground">{formatTime(elapsed)}</span>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-4 pb-4 pt-4">
+        {erro && <p className="mb-3 rounded-xl border border-destructive/50 px-3 py-2 text-xs text-destructive">{erro}</p>}
+        <div className="relative" style={{ height: itens.length * ALTURA_LINHA }}>
+          {itens.map((item, j) => {
+            const feitas = seriesDo(rascunho, item.id).length;
+            const emArrasto = arrasto?.id === item.id;
+            return (
+              <div
+                key={item.id}
+                className="absolute left-0 right-0"
+                style={{
+                  top: j * ALTURA_LINHA,
+                  height: ALTURA_LINHA,
+                  transform: `translateY(${deslocamento(j)}px)`,
+                  transition: arrasto ? (emArrasto ? "none" : "transform 150ms") : "transform 150ms",
+                  zIndex: emArrasto ? 10 : undefined,
+                }}
+              >
+                <div className="flex h-full flex-col justify-center rounded-xl border border-border/50 bg-card/60 px-2 py-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      aria-label={`Arrastar ${item.nome}`}
+                      onPointerDown={(e) => aoApertarAlca(e, j, item.id)}
+                      onPointerMove={aoMoverAlca}
+                      onPointerUp={aoSoltarAlca}
+                      onPointerCancel={aoSoltarAlca}
+                      style={{ touchAction: "none" }}
+                      className="flex h-11 w-9 shrink-0 cursor-grab items-center justify-center text-muted-foreground"
+                    >
+                      <GripVertical className="h-5 w-5" />
+                    </button>
+                    <ExerciseThumbnail name={item.nome} size={40} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{item.nome}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {item.config.targetSets} × {item.config.targetReps} reps · {feitas} feita(s)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-1 grid grid-cols-4 gap-1">
+                    <button
+                      onClick={() => setRascunho((r) => mover(r, item.id, -1))}
+                      disabled={j === 0}
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border text-xs disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" /> Subir
+                    </button>
+                    <button
+                      onClick={() => setRascunho((r) => mover(r, item.id, 1))}
+                      disabled={j === itens.length - 1}
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border text-xs disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" /> Descer
+                    </button>
+                    <button
+                      onClick={() => setBiblioteca({ modo: "trocar", id: item.id })}
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border text-xs"
+                    >
+                      <ArrowLeftRight className="h-3.5 w-3.5" /> Trocar
+                    </button>
+                    <button
+                      onClick={() => pedeRemover(item)}
+                      className="flex min-h-11 items-center justify-center gap-1 rounded-lg border border-destructive/60 text-xs text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Remover
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          onClick={() => setBiblioteca({ modo: "adicionar" })}
+          className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 py-3 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <Plus className="h-4 w-4" /> Adicionar exercício
+        </button>
+      </div>
+
+      <div className="border-t border-border/40 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <button onClick={pedeSalvar} className="min-h-11 w-full rounded-xl bg-accent py-3 text-sm font-semibold text-accent-foreground">
+          Salvar
+        </button>
+      </div>
+
+      {biblioteca && (
+        <ExerciseLibrary
+          excluir={nomesAtivos}
+          unico={biblioteca.modo === "trocar"}
+          onClose={() => setBiblioteca(null)}
+          onAdd={aoEscolherNaBiblioteca}
+        />
+      )}
+      {dialogo && <Dialogo spec={dialogo} onFechar={() => setDialogo(null)} />}
     </div>
   );
 }
@@ -1007,35 +1309,92 @@ function WorkoutPage() {
   const removeWorkoutTemplate = useStore((s) => s.removeWorkoutTemplate);
   const updateWorkoutTemplate = useStore((s) => s.updateWorkoutTemplate);
   const duplicateWorkoutTemplate = useStore((s) => s.duplicateWorkoutTemplate);
-  const cacheExerciseGif = useStore((s) => s.cacheExerciseGif);
 
   const [view, setView] = useState<PageView>("panel");
   const [activeTemplate, setActiveTemplate] = useState<string | null>(null);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
-  const [sessionStartMs, setSessionStartMs] = useState<number>(Date.now());
-  const [inicialSessao, setInicialSessao] = useState<TreinoSalvo | null>(null);
+  const [sessao, setSessaoState] = useState<Sessao | null>(null);
+  const [agora, setAgora] = useState(() => Date.now());
+  const [dialogo, setDialogo] = useState<DialogoSpec | null>(null);
   const [retomado, setRetomado] = useState(false);
 
-  // Ao abrir o app, volta ao treino salvo (mesmo exercício, séries e cronômetro total).
-  // Espera as fichas chegarem da loja persistida: no primeiro render elas ainda estão vazias.
+  const setSessao = useCallback((fn: (s: Sessao) => Sessao) => setSessaoState((s) => (s ? fn(s) : s)), []);
+  const temSessao = sessao !== null;
+  const tplDaSessao = sessao ? templates.find((t) => t.id === sessao.templateId) : undefined;
+  const elapsed = sessao ? Math.max(0, Math.floor((agora - sessao.sessionStartMs) / 1000)) : 0;
+
+  // Ao abrir o app, volta ao treino salvo, na tela em que estava.
+  // Só depois de sessionLoaded a ficha pode ser dada como sumida (antes a loja ainda está chegando).
+  const sessionLoaded = useStore((s) => s.sessionLoaded);
   const restauradoRef = useRef(false);
   useEffect(() => {
-    if (restauradoRef.current || templates.length === 0) return;
+    if (restauradoRef.current || !sessionLoaded) return;
     restauradoRef.current = true;
-    const salvo = lerTreino();
-    if (!salvo) return;
-    if (!templates.some((t) => t.id === salvo.templateId)) {
+    const bruto = lerTreinoBruto();
+    if (!bruto) return;
+    const tpl = templates.find((t) => t.id === bruto.templateId);
+    if (!tpl) {
       apagarTreino();
       return;
     }
-    setActiveTemplate(salvo.templateId);
-    setSessionStartMs(salvo.sessionStartMs);
-    setInicialSessao(salvo);
-    setRetomado(true);
-    setView("session");
-    setTimeout(() => setRetomado(false), 3500);
-  }, [templates]);
+    const restaurada = restaurarTreino(bruto, tpl);
+    if (!restaurada) {
+      apagarTreino();
+      return;
+    }
+    setActiveTemplate(tpl.id);
+    setSessaoState(restaurada);
+    setView(restaurada.tela === "painel" ? "panel" : "session");
+    if (restaurada.tela !== "painel") {
+      setRetomado(true);
+      setTimeout(() => setRetomado(false), 3500);
+    }
+  }, [sessionLoaded, templates]);
+
+  // Salva a sessão a cada mudança (série, exercício, tela, ordem).
+  useEffect(() => {
+    if (sessao) salvarTreino(sessao);
+  }, [sessao]);
+
+  // Relógio da sessão e do descanso. Corrige o horário ao voltar para o app.
+  useEffect(() => {
+    if (!temSessao) return;
+    const atualiza = () => setAgora(Date.now());
+    const id = setInterval(atualiza, 250);
+    document.addEventListener("visibilitychange", atualiza);
+    window.addEventListener("focus", atualiza);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", atualiza);
+      window.removeEventListener("focus", atualiza);
+    };
+  }, [temSessao]);
+
+  // Mantém a tela ligada durante o treino, se o aparelho permitir. Sem permissão, segue sem erro.
+  useEffect(() => {
+    if (!temSessao) return;
+    let lock: WakeLockSentinel | null = null;
+    let ativo = true;
+    const pede = async () => {
+      try {
+        if (!ativo || document.visibilityState !== "visible") return;
+        lock = (await navigator.wakeLock?.request("screen")) ?? null;
+      } catch {
+        // Negado ou sem suporte: o treino continua normalmente.
+      }
+    };
+    pede();
+    const aoVoltar = () => {
+      if (document.visibilityState === "visible") pede();
+    };
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => {
+      ativo = false;
+      document.removeEventListener("visibilitychange", aoVoltar);
+      lock?.release().catch(() => {});
+    };
+  }, [temSessao]);
 
   const metaMap = useStore((s) => s.exerciseMeta ?? {});
   const profileSex = useStore((s) => s.profile.sex);
@@ -1058,7 +1417,6 @@ function WorkoutPage() {
   useResolveMeta(knownNames);
 
   // /workout?ficha=ppl imports a ready-made plan (once — days that already exist are skipped).
-  const sessionLoaded = useStore((s) => s.sessionLoaded);
   const signedIn = useStore((s) => !!s.user);
   const cacheMeta = useStore((s) => s.cacheExerciseMeta);
   const [imported, setImported] = useState<string | null>(null);
@@ -1133,63 +1491,156 @@ function WorkoutPage() {
     workouts.filter((w) => new Date(w.date).getTime() >= weekStart).map((w) => w.date),
   ).size;
 
+  const nomeDaFicha = (id: string) => templates.find((t) => t.id === id)?.name ?? "treino";
+
   const handleOpenTemplate = (templateId: string) => {
     setActiveTemplate(templateId);
     setView("preview");
   };
-  const handleStartTemplate = () => {
-    setSessionStartMs(Date.now());
+
+  // Descarta o treino salvo (e o aviso agendado). Nada disso chega ao histórico.
+  const descartar = () => {
+    apagarTreino();
+    cancelarAvisoDescansoAtual();
+    setSessaoState(null);
+    setView("panel");
+    setRetomado(false);
+  };
+
+  const iniciarNovo = (tpl: WorkoutTemplate) => {
+    setSessaoState(sessaoDeFicha(tpl, Date.now()));
+    setActiveTemplate(tpl.id);
+    setDialogo(null);
     setView("session");
   };
 
-  const handleFinishSession = (allSets: Record<number, SessionSet[]>) => {
+  const handleStartTemplate = () => {
+    const tpl = templates.find((t) => t.id === activeTemplate);
+    if (!tpl) return;
+    if (sessao && sessao.templateId === tpl.id) {
+      // Mesma ficha com treino aberto: continua o que já está feito.
+      setSessao((s) => ({ ...s, tela: "lista" }));
+      setView("session");
+      return;
+    }
+    if (sessao) {
+      setDialogo({
+        titulo: "Treino em andamento",
+        texto: `Você tem um treino de ${nomeDaFicha(sessao.templateId)} aberto. Continuar esse ou descartar e começar ${tpl.name}?`,
+        botoes: [
+          {
+            rotulo: "Continuar o treino atual",
+            principal: true,
+            onClick: () => {
+              setDialogo(null);
+              setActiveTemplate(sessao.templateId);
+              setSessao((s) => ({ ...s, tela: s.tela === "painel" ? "lista" : s.tela }));
+              setView("session");
+            },
+          },
+          {
+            rotulo: "Descartar e começar este",
+            perigo: true,
+            onClick: () => {
+              descartar();
+              iniciarNovo(tpl);
+            },
+          },
+          { rotulo: "Voltar", onClick: () => setDialogo(null) },
+        ],
+      });
+      return;
+    }
+    iniciarNovo(tpl);
+  };
+
+  // Grava o treino no histórico (formato de sempre) e mostra o resumo.
+  const finalizar = (s: Sessao) => {
+    const tpl = templates.find((t) => t.id === s.templateId);
+    const feitos = resumoFinal(s).map((e) => ({ name: e.nome, sets: e.sets, cardio: metaMap[e.nome]?.bodyPart === "cardio" }));
     apagarTreino();
     cancelarAvisoDescansoAtual();
-    setInicialSessao(null);
-    const tpl = templates.find((t) => t.id === activeTemplate);
-    if (tpl) {
+    setSessaoState(null);
+    if (tpl && feitos.length > 0) {
       // Read records *before* saving, so this session's sets can beat them.
-      const done: { name: string; sets: SessionSet[]; cardio: boolean }[] = [];
       let prs = 0;
-      tpl.exercises.forEach((name, i) => {
-        const sets = allSets[i] ?? [];
-        if (sets.length === 0) return;
+      feitos.forEach(({ name, sets }) => {
         const best = previousBest(workouts, name);
         const bestE1rm = best ? (estimate1RM(best.load, best.reps) ?? best.load) : 0;
-        if (bestE1rm > 0 && sets.some((s) => (estimate1RM(s.load, s.reps) ?? 0) > bestE1rm)) prs++;
-        done.push({ name, sets, cardio: metaMap[name]?.bodyPart === "cardio" });
+        if (bestE1rm > 0 && sets.some((st) => (estimate1RM(st.load, st.reps) ?? 0) > bestE1rm)) prs++;
       });
+      const totalSets = feitos.reduce((a, e) => a + e.sets.length, 0);
+      const volume = Math.round(feitos.reduce((a, e) => a + e.sets.reduce((b, st) => b + st.load * st.reps, 0), 0));
+      const cardioSets = feitos.filter((e) => e.cardio).reduce((a, e) => a + e.sets.length, 0);
+      const firstToday = !workouts.some((w) => w.date === date);
 
-      if (done.length > 0) {
-        const totalSets = done.reduce((a, e) => a + e.sets.length, 0);
-        const volume = Math.round(done.reduce((a, e) => a + e.sets.reduce((b, s) => b + s.load * s.reps, 0), 0));
-        const cardioSets = done.filter((e) => e.cardio).reduce((a, e) => a + e.sets.length, 0);
-        const firstToday = !workouts.some((w) => w.date === date);
-
-        done.forEach(({ name, sets }) => {
-          const avgReps = Math.round(sets.reduce((a, s) => a + s.reps, 0) / sets.length);
-          const topLoad = Math.max(...sets.map((s) => s.load));
-          addWorkout({ date, exercise: name, sets: sets.length, reps: avgReps, load: topLoad, setsDetail: sets });
-        });
-        // The training session itself is saved once the user says how hard it was.
-        const endedMs = Date.now();
-        setSummary({
-          id: Math.random().toString(36).slice(2, 12),
-          startedAt: new Date(sessionStartMs).toISOString(),
-          endedAt: new Date(endedMs).toISOString(),
-          template: tpl.name,
-          elapsedSec: Math.floor((endedMs - sessionStartMs) / 1000),
-          sets: totalSets,
-          cardioShare: totalSets ? cardioSets / totalSets : 0,
-          volume,
-          prs,
-          xp: totalSets * XP.set + (firstToday ? XP.workoutDay : 0),
-          bodyKg: latestBodyWeight(weightLog, bioHistory, profile),
-        });
-      }
+      feitos.forEach(({ name, sets }) => {
+        const avgReps = Math.round(sets.reduce((a, st) => a + st.reps, 0) / sets.length);
+        const topLoad = Math.max(...sets.map((st) => st.load));
+        addWorkout({ date, exercise: name, sets: sets.length, reps: avgReps, load: topLoad, setsDetail: sets });
+      });
+      // The training session itself is saved once the user says how hard it was.
+      const endedMs = Date.now();
+      setSummary({
+        id: Math.random().toString(36).slice(2, 12),
+        startedAt: new Date(s.sessionStartMs).toISOString(),
+        endedAt: new Date(endedMs).toISOString(),
+        template: tpl.name,
+        elapsedSec: Math.floor((endedMs - s.sessionStartMs) / 1000),
+        sets: totalSets,
+        cardioShare: totalSets ? cardioSets / totalSets : 0,
+        volume,
+        prs,
+        xp: totalSets * XP.set + (firstToday ? XP.workoutDay : 0),
+        bodyKg: latestBodyWeight(weightLog, bioHistory, profile),
+      });
     }
     setView("panel");
   };
+
+  const handleTerminar = () => {
+    if (!sessao) return;
+    const falta = seriesFaltando(sessao);
+    if (falta > 0) {
+      setDialogo({
+        titulo: "Terminar com séries faltando?",
+        texto: `Faltam ${falta} série(s) em exercícios da lista. Terminar agora grava só o que foi feito.`,
+        botoes: [
+          { rotulo: "Terminar mesmo assim", principal: true, onClick: () => { setDialogo(null); finalizar(sessao); } },
+          { rotulo: "Voltar ao treino", onClick: () => setDialogo(null) },
+        ],
+      });
+      return;
+    }
+    finalizar(sessao);
+  };
+
+  // Salvar da edição: "Só hoje" muda só a sessão; "Na ficha também" grava a lista na ficha.
+  const salvarEdicao = (rascunho: Sessao, naFicha: boolean) => {
+    setSessao((s) => ({
+      ...s,
+      itens: rascunho.itens,
+      feitas: { ...s.feitas, ...rascunho.feitas },
+      itemAtualId: rascunho.itemAtualId ?? s.itemAtualId,
+      tela: "lista",
+    }));
+    if (naFicha && tplDaSessao) {
+      const f = paraFicha(rascunho);
+      updateWorkoutTemplate(tplDaSessao.id, { exercises: f.exercises, configs: f.configs });
+    }
+  };
+
+  const continuarPainel = () => {
+    setSessao((s) => ({ ...s, tela: s.tela === "painel" ? "lista" : s.tela }));
+    setView("session");
+  };
+
+  const voltarAoPainel = () => {
+    setSessao((s) => ({ ...s, tela: "painel" }));
+    setView("panel");
+  };
+
+  const dialogoEl = dialogo ? <Dialogo spec={dialogo} onFechar={() => setDialogo(null)} /> : null;
 
   // ── preview: the plan as a list, started on demand ──────────────────────────
   if (view === "preview") {
@@ -1203,37 +1654,60 @@ function WorkoutPage() {
             onStart={handleStartTemplate}
             onEdit={() => setEditingTemplateId(tpl.id)}
           />
+          {dialogoEl}
         </div>
       );
     }
   }
 
-  // ── session view (full-screen overlay) ──────────────────────────────────────
+  // ── session view (full-screen overlay): lista, exercício ou edição ─────────
   if (view === "session") {
-    const tpl = templates.find((t) => t.id === activeTemplate);
-    if (!tpl) {
+    if (!sessao || !tplDaSessao) {
       setView("panel");
       return null;
     }
+    const itemAtivo = itemPorId(sessao, sessao.itemAtualId);
+    const itemMostrado = itemAtivo && itemAtivo.ativo ? itemAtivo : ativos(sessao)[0];
     return (
       <div className="fixed inset-0 z-50 bg-background">
-        <ActiveSession
-          template={tpl}
-          sessionStartMs={sessionStartMs}
-          inicial={inicialSessao ?? undefined}
-          onBack={() => {
-            apagarTreino();
-            cancelarAvisoDescansoAtual();
-            setInicialSessao(null);
-            setView("preview");
-          }}
-          onFinish={handleFinishSession}
-        />
+        {sessao.tela === "editar" ? (
+          <TelaEditar
+            key="editar"
+            nomeFicha={tplDaSessao.name}
+            sessao={sessao}
+            elapsed={elapsed}
+            onCancelar={() => setSessao((s) => ({ ...s, tela: "lista" }))}
+            onSalvar={salvarEdicao}
+          />
+        ) : sessao.tela === "exercicio" && itemMostrado ? (
+          <TelaExercicio
+            key={itemMostrado.id}
+            sessao={sessao}
+            item={itemMostrado}
+            elapsed={elapsed}
+            agora={agora}
+            setSessao={setSessao}
+            onLista={() => setSessao((s) => ({ ...s, tela: "lista" }))}
+            onAgendarAviso={avisarFimDescanso}
+          />
+        ) : (
+          <TelaLista
+            nomeFicha={tplDaSessao.name}
+            sessao={sessao}
+            elapsed={elapsed}
+            agora={agora}
+            onPainel={voltarAoPainel}
+            onEditar={() => setSessao((s) => ({ ...s, tela: "editar" }))}
+            onAbrir={(id) => setSessao((s) => abrirExercicio(s, id))}
+            onTerminar={handleTerminar}
+          />
+        )}
         {retomado && (
           <div className="pointer-events-none absolute left-1/2 top-20 z-50 -translate-x-1/2 rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-accent-foreground shadow">
             Treino retomado
           </div>
         )}
+        {dialogoEl}
       </div>
     );
   }
@@ -1273,6 +1747,40 @@ function WorkoutPage() {
           onClose={() => setSummary(null)}
         />
       )}
+
+      {/* Treino em andamento (guardado no aparelho) */}
+      {sessao && tplDaSessao && (
+        <Section title="Treino em andamento">
+          <Card>
+            <p className="text-[10px] uppercase tracking-[0.2em] text-accent">Treino em andamento</p>
+            <p className="mt-1 font-display text-lg font-bold">{tplDaSessao.name}</p>
+            <p className="text-xs text-muted-foreground">
+              {formatTime(elapsed)} · {progressoTotal(sessao)}% feito
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button onClick={continuarPainel} className="min-h-11 rounded-xl bg-accent py-3 text-sm font-semibold text-accent-foreground">
+                Continuar
+              </button>
+              <button
+                onClick={() =>
+                  setDialogo({
+                    titulo: "Descartar treino?",
+                    texto: "O treino em andamento e as séries feitas nele serão apagados. Isso não tem volta.",
+                    botoes: [
+                      { rotulo: "Descartar", perigo: true, onClick: () => { setDialogo(null); descartar(); } },
+                      { rotulo: "Cancelar", onClick: () => setDialogo(null) },
+                    ],
+                  })
+                }
+                className="min-h-11 rounded-xl border border-destructive py-3 text-sm font-semibold text-destructive"
+              >
+                Descartar
+              </button>
+            </div>
+          </Card>
+        </Section>
+      )}
+
       {/* Weekly progress */}
       <Section title="Semana">
         <Card>
@@ -1445,6 +1953,7 @@ function WorkoutPage() {
           }}
         />
       )}
+      {dialogoEl}
     </AppShell>
   );
 }
@@ -1656,10 +2165,15 @@ function TemplateBuilder({
 function ExerciseLibrary({
   onClose,
   onAdd,
+  excluir = [],
+  unico = false,
 }: {
   onClose: () => void;
   onAdd: (exercises: CatalogExercise[]) => void;
+  excluir?: string[]; // nomes que não podem aparecer (já estão na lista)
+  unico?: boolean; // escolha de um só (usado para trocar exercício)
 }) {
+  const excluirSet = useMemo(() => new Set(excluir.map((n) => n.trim().toLocaleLowerCase("pt-BR"))), [excluir]);
   const [catalog, setCatalog] = useState<CatalogExercise[] | null>(null);
   const [group, setGroup] = useState<string | null>(null);
   const [equipment, setEquipment] = useState<string | null>(null);
@@ -1694,8 +2208,14 @@ function ExerciseLibrary({
   }, [pool]);
 
   const list = useMemo(
-    () => pool.filter((e) => (!equipment || e.eq === equipment) && (!onlyPhotos || e.img)),
-    [pool, equipment, onlyPhotos],
+    () =>
+      pool.filter(
+        (e) =>
+          (!equipment || e.eq === equipment) &&
+          (!onlyPhotos || e.img) &&
+          !excluirSet.has(displayName(e).trim().toLocaleLowerCase("pt-BR")),
+      ),
+    [pool, equipment, onlyPhotos, excluirSet],
   );
 
   const groupCounts = useMemo(() => {
@@ -1706,6 +2226,7 @@ function ExerciseLibrary({
 
   const toggleExercise = (ex: CatalogExercise) =>
     setSelected((prev) => {
+      if (unico) return new Map([[ex.id, ex]]);
       const next = new Map(prev);
       if (next.has(ex.id)) next.delete(ex.id);
       else next.set(ex.id, ex);
@@ -1872,7 +2393,7 @@ function ExerciseLibrary({
             disabled={selected.size === 0}
             className="flex-1 rounded-xl bg-accent py-3 text-xs font-medium uppercase tracking-wider text-accent-foreground disabled:opacity-30"
           >
-            {`Adicionar${selected.size > 0 ? ` (${selected.size})` : ""}`}
+            {unico ? "Escolher" : `Adicionar${selected.size > 0 ? ` (${selected.size})` : ""}`}
           </button>
         </div>
       </div>

@@ -639,14 +639,35 @@ async function pullCloudState(userId: string) {
   cloudReady = true;
 }
 
+// Gravação na nuvem pendente (espera 800 ms para juntar mudanças).
+let pendenteUserId: string | null = null;
+
 useStore.subscribe((state) => {
   if (!cloudReady || !state.user) return;
   const userId = state.user.id;
+  pendenteUserId = userId;
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
+    pendenteUserId = null;
     pushCloudState(userId, useStore.getState());
   }, 800);
 });
+
+// Se o app vai para segundo plano (ou fecha) com uma gravação pendente, grava agora.
+// Sem isso, o treino salvo nos últimos 800 ms poderia ficar só no aparelho.
+function gravarPendenteAgora() {
+  if (!pendenteUserId) return;
+  if (pushTimer) clearTimeout(pushTimer);
+  const userId = pendenteUserId;
+  pendenteUserId = null;
+  pushCloudState(userId, useStore.getState());
+}
+if (typeof window !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") gravarPendenteAgora();
+  });
+  window.addEventListener("pagehide", gravarPendenteAgora);
+}
 
 export async function initAuth() {
   if (authInitialized) return;
