@@ -13,6 +13,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { garantirInscricao, registrarServiceWorker } from "../lib/push";
 import { AvisoDescansoGlobal } from "../components/AvisoDescansoGlobal";
+import { PerdaAvisoGlobal } from "../components/PerdaAvisoGlobal";
 
 function NotFoundComponent() {
   return (
@@ -135,6 +136,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <AvisoDescansoGlobal />
+      <PerdaAvisoGlobal />
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
     </QueryClientProvider>

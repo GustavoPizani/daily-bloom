@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { supabase } from "./supabaseClient";
 import { garantirInscricao } from "./push";
-import { gravarNuvem, type BancoEstado } from "./sincronizacao";
+import type { BancoEstado } from "./sincronizacao";
+import { criarSincronizador, CHAVE_COPIA_PERDIDA, type Armazem } from "./syncEngine";
 import { zerarDados } from "./copiaReset";
 
 export type ResultadoNuvem = { ok: boolean; mensagem: string };
@@ -274,6 +275,10 @@ type State = {
 
   profile: UserProfile;
   updateProfile: (patch: Partial<UserProfile>) => void;
+
+  /** Quando uma mudança deste aparelho não entrou na nuvem (outro aparelho gravou antes). Null = sem aviso. */
+  perdaAt: string | null;
+  fecharAvisoPerda: () => void;
 };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -340,20 +345,20 @@ export const useStore = create<State>()(
       setChallengeStartDate: (date) => set({ challengeStartDate: date }),
       setOnboarded: (v) => set({ onboarded: v }),
       zerarAgora: async () => {
-        const s = get();
-        if (!s.user || !cloudReady) return { ok: false, mensagem: "Aguarde a sincronização terminar e tente de novo. Nada foi zerado." };
-        const dados = zerarDados(pickCloudData(s) as unknown as Record<string, unknown>, blankUserData() as unknown as Record<string, unknown>);
-        return aplicarNuvem(s.user.id, dados as unknown as CloudData, "zerar");
+        const vazio = blankUserData() as unknown as Record<string, unknown>;
+        return sincronizador.zerar((atual) => zerarDados(atual, vazio));
       },
       restaurarCopia: async (copia) => {
-        const s = get();
-        if (!s.user || !cloudReady) return { ok: false, mensagem: "Aguarde a sincronização terminar e tente de novo. Nada foi alterado." };
         // Só as chaves que o app conhece; o resto do arquivo é ignorado.
         const vazio = blankUserData() as unknown as Record<string, unknown>;
-        const dados: Record<string, unknown> = { ...vazio, onboarded: true };
-        for (const k of Object.keys(vazio)) if (k in copia) dados[k] = copia[k];
-        return aplicarNuvem(s.user.id, dados as unknown as CloudData, "restaurar");
+        return sincronizador.restaurar(() => {
+          const dados: Record<string, unknown> = { ...vazio, onboarded: true };
+          for (const k of Object.keys(vazio)) if (k in copia) dados[k] = copia[k];
+          return dados;
+        });
       },
+      perdaAt: null,
+      fecharAvisoPerda: () => set({ perdaAt: null }),
       weightLog: {},
       medications: [],
       medicationLog: {},
@@ -366,7 +371,6 @@ export const useStore = create<State>()(
         if (error) throw new Error(error.message);
         const u = data.user;
         if (!u) throw new Error("Não foi possível entrar.");
-        cloudReady = false;
         set({ user: toUser(u, email) });
         await pullCloudState(u.id);
       },
@@ -375,14 +379,25 @@ export const useStore = create<State>()(
         if (error) throw new Error(error.message);
         const u = data.user;
         if (!u || !data.session) return { needsConfirmation: true };
-        cloudReady = false;
         set({ user: toUser(u, email) });
         await pullCloudState(u.id);
         return { needsConfirmation: false };
       },
       logout: async () => {
-        cloudReady = false;
-        ultimoAtualizado = null;
+        // Antes de sair, tenta mandar o que ainda não foi para a nuvem.
+        // Se não der (sem internet), guarda uma cópia do que ia se perder.
+        if (await sincronizador.esvaziar()) {
+          try {
+            localStorage.setItem(
+              CHAVE_COPIA_PERDIDA,
+              JSON.stringify({ salvoEm: new Date().toISOString(), dados: dadosParaCopia() }),
+            );
+          } catch {
+            // sem espaço: nada a fazer
+          }
+          set({ perdaAt: new Date().toISOString() });
+        }
+        sincronizador.sair();
         await supabase.auth.signOut();
         set({ user: null, ...blankUserData() });
       },
@@ -584,8 +599,6 @@ function blankUserData(): CloudData {
   };
 }
 
-let cloudReady = false;
-let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let authInitialized = false;
 
 function pickCloudData(s: State): CloudData {
@@ -620,13 +633,48 @@ function pickCloudData(s: State): CloudData {
   };
 }
 
-// Versão da linha na nuvem que este aparelho leu (updated_at). Gravação só passa se ainda for essa.
-let ultimoAtualizado: string | null = null;
+/** Dados do usuário no formato da cópia (sem e-mail, senha ou token). */
+export function dadosParaCopia(): Record<string, unknown> {
+  return pickCloudData(useStore.getState()) as unknown as Record<string, unknown>;
+}
+
+// Estado de sincronização (pendências, versão conhecida) fica neste aparelho.
+const armazemLocal: Armazem = {
+  ler: (chave) => {
+    try {
+      return localStorage.getItem(chave);
+    } catch {
+      return null;
+    }
+  },
+  gravar: (chave, valor) => {
+    try {
+      localStorage.setItem(chave, valor);
+    } catch {
+      // Sem espaço: a pendência continua só na memória desta sessão.
+    }
+  },
+  apagar: (chave) => {
+    try {
+      localStorage.removeItem(chave);
+    } catch {
+      // nada a fazer
+    }
+  },
+};
 
 const bancoSupabase: BancoEstado = {
   async lerAtualizado(userId) {
-    const { data, error } = await supabase.from("app_state").select("updated_at").eq("user_id", userId).maybeSingle();
-    return { atualizadoEm: (data?.updated_at as string | undefined) ?? null, erro: error ? { message: error.message } : null };
+    const { data, error } = await supabase
+      .from("app_state")
+      .select("updated_at, data")
+      .eq("user_id", userId)
+      .maybeSingle();
+    return {
+      atualizadoEm: (data?.updated_at as string | undefined) ?? null,
+      dados: (data?.data as Record<string, unknown> | undefined) ?? null,
+      erro: error ? { message: error.message } : null,
+    };
   },
   async inserir(userId, dados, agora) {
     const { error } = await supabase.from("app_state").insert({ user_id: userId, data: dados, updated_at: agora });
@@ -643,89 +691,31 @@ const bancoSupabase: BancoEstado = {
   },
 };
 
-/** Grava os dados atuais. Se outro aparelho gravou antes, recarrega da nuvem em vez de sobrescrever. */
-async function enviarNuvem(userId: string) {
-  const r = await gravarNuvem(bancoSupabase, userId, pickCloudData(useStore.getState()), ultimoAtualizado);
-  if (r.status === "ok") ultimoAtualizado = r.atualizadoEm;
-  else if (r.status === "conflito") await pullCloudState(userId);
-  else console.error(r.mensagem);
-}
-
-/** Grava `dados` na nuvem e só então aplica localmente. Se a nuvem recusar, nada muda aqui. */
-async function aplicarNuvem(userId: string, dados: CloudData, acao: "zerar" | "restaurar"): Promise<ResultadoNuvem> {
-  const r = await gravarNuvem(bancoSupabase, userId, dados, ultimoAtualizado);
-  if (r.status === "conflito")
-    return {
-      ok: false,
-      mensagem: `Outro aparelho gravou dados agora. Nada foi ${acao === "zerar" ? "zerado" : "alterado"}. Abra o app, confira e tente de novo.`,
-    };
-  if (r.status === "erro")
-    return {
-      ok: false,
-      mensagem: `Não foi possível gravar na nuvem. Verifique a internet. Nada foi ${acao === "zerar" ? "zerado" : "alterado"}.`,
-    };
-  ultimoAtualizado = r.atualizadoEm;
-  useStore.setState(dados as Partial<State>);
-  return { ok: true, mensagem: "" };
-}
-
-/** Dados do usuário no formato da cópia (sem e-mail, senha ou token). */
-export function dadosParaCopia(): Record<string, unknown> {
-  return pickCloudData(useStore.getState()) as unknown as Record<string, unknown>;
-}
-
-async function pullCloudState(userId: string) {
-  const { data, error } = await supabase
-    .from("app_state")
-    .select("data, updated_at")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) {
-    console.error(error);
-    cloudReady = true;
-    return;
-  }
-  ultimoAtualizado = (data?.updated_at as string | undefined) ?? null;
-  if (data?.data) {
-    // Start from a blank account so nothing from a previous user on this device survives;
-    // accounts saved before onboarding existed count as already set up.
-    useStore.setState({ ...blankUserData(), onboarded: true, ...(data.data as Partial<State>) });
-  } else {
-    // First login ever: empty account, first-access setup pending.
-    useStore.setState(blankUserData());
-    await enviarNuvem(userId);
-  }
-  cloudReady = true;
-}
-
-// Gravação na nuvem pendente (espera 800 ms para juntar mudanças).
-let pendenteUserId: string | null = null;
-
-useStore.subscribe((state) => {
-  if (!cloudReady || !state.user) return;
-  const userId = state.user.id;
-  pendenteUserId = userId;
-  if (pushTimer) clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    pendenteUserId = null;
-    void enviarNuvem(userId);
-  }, 800);
+const sincronizador = criarSincronizador({
+  banco: bancoSupabase,
+  armazem: armazemLocal,
+  lerDados: () => pickCloudData(useStore.getState()) as unknown as Record<string, unknown>,
+  aplicar: (dados) =>
+    useStore.setState({ ...blankUserData(), onboarded: true, ...dados } as unknown as Partial<State>),
+  avisarPerda: () => useStore.setState({ perdaAt: new Date().toISOString() }),
+  agendar: (fn, ms) => setTimeout(fn, ms),
+  cancelar: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 });
 
-// Se o app vai para segundo plano (ou fecha) com uma gravação pendente, grava agora.
-// Sem isso, o treino salvo nos últimos 800 ms poderia ficar só no aparelho.
-function gravarPendenteAgora() {
-  if (!pendenteUserId) return;
-  if (pushTimer) clearTimeout(pushTimer);
-  const userId = pendenteUserId;
-  pendenteUserId = null;
-  void enviarNuvem(userId);
+async function pullCloudState(userId: string) {
+  await sincronizador.carregar(userId);
 }
+
+// Qualquer mudança no estado passa pelo motor, que só grava se os dados mudaram de verdade.
+useStore.subscribe(() => sincronizador.mudou());
+
 if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") gravarPendenteAgora();
+    if (document.visibilityState === "hidden") sincronizador.descarregar();
+    else sincronizador.tentarPendente();
   });
-  window.addEventListener("pagehide", gravarPendenteAgora);
+  window.addEventListener("pagehide", () => sincronizador.descarregar());
+  window.addEventListener("online", () => sincronizador.tentarPendente());
 }
 
 export async function initAuth() {
@@ -747,7 +737,8 @@ export async function initAuth() {
       // Depois do login, garante a inscrição deste aparelho (sem bloquear a tela).
       if (event === "SIGNED_IN") garantirInscricao().catch(() => {});
     } else {
-      cloudReady = false;
+      // Sessão caiu: para de sincronizar, sem apagar o que ainda não foi para a nuvem.
+      sincronizador.pausar();
       useStore.setState({ user: null });
     }
   });

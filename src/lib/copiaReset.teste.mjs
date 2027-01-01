@@ -1,9 +1,8 @@
-// Testes: cópia, validação, zerar, gravação com verificação de versão e busca de academia.
+// Testes: cópia, validação, zerar e busca de academia (a sincronização tem teste próprio).
 // Sem navegador, sem banco real. Rodar: node src/lib/copiaReset.teste.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { montarCopia, nomeArquivoCopia, validarCopia, zerarDados, VERSAO_COPIA } from "./copiaReset.ts";
-import { gravarNuvem } from "./sincronizacao.ts";
 import { searchCatalog, expandirApelidos } from "./catalog.ts";
 
 let falhas = 0;
@@ -136,83 +135,6 @@ caso("zerar não altera o objeto de entrada", () => {
   const antes = JSON.stringify(atual);
   zerarDados(atual, vazio());
   assert.equal(JSON.stringify(atual), antes);
-});
-
-// Banco falso que guarda uma linha (como a app_state) e conta as escritas.
-function bancoFalso({ linhaExiste = false, versao = "v1", falhaRede = false } = {}) {
-  const b = { linha: linhaExiste ? { updated_at: versao, data: {} } : null, escritas: 0 };
-  return {
-    estado: b,
-    banco: {
-      lerAtualizado: async () => {
-        if (falhaRede) throw new Error("Failed to fetch");
-        return { atualizadoEm: b.linha?.updated_at ?? null, erro: null };
-      },
-      inserir: async (_id, dados, agora) => {
-        if (falhaRede) throw new Error("Failed to fetch");
-        if (b.linha) return { erro: { message: "duplicate key" } };
-        b.linha = { updated_at: agora, data: dados };
-        b.escritas++;
-        return { erro: null };
-      },
-      atualizarSe: async (_id, dados, agora, esperado) => {
-        if (falhaRede) throw new Error("Failed to fetch");
-        if (!b.linha || b.linha.updated_at !== esperado) return { linhas: 0, erro: null };
-        b.linha = { updated_at: agora, data: dados };
-        b.escritas++;
-        return { linhas: 1, erro: null };
-      },
-    },
-  };
-}
-
-caso("gravação: primeira vez cria a linha e devolve a versão nova", async () => {
-  const f = bancoFalso();
-  const r = await gravarNuvem(f.banco, "u", { a: 1 }, null, "2027-01-01T10:00:00.000Z");
-  assert.deepEqual(r, { status: "ok", atualizadoEm: "2027-01-01T10:00:00.000Z" });
-  assert.equal(f.estado.linha.data.a, 1);
-});
-
-caso("gravação: com a versão certa, atualiza", async () => {
-  const f = bancoFalso({ linhaExiste: true, versao: "v1" });
-  const r = await gravarNuvem(f.banco, "u", { a: 2 }, "v1", "v2");
-  assert.equal(r.status, "ok");
-  assert.equal(f.estado.linha.data.a, 2);
-});
-
-caso("dois aparelhos: o que ficou com versão velha não sobrescreve (vira conflito)", async () => {
-  const f = bancoFalso({ linhaExiste: true, versao: "v1" });
-  // Aparelho A zera e grava (v1 -> v2)
-  const a = await gravarNuvem(f.banco, "u", { zerado: true }, "v1", "v2");
-  assert.equal(a.status, "ok");
-  // Aparelho B, ainda com v1 e dados velhos, tenta gravar
-  const b = await gravarNuvem(f.banco, "u", { velho: true }, "v1", "v3");
-  assert.deepEqual(b, { status: "conflito" });
-  assert.deepEqual(f.estado.linha.data, { zerado: true }, "os dados zerados continuam na nuvem");
-});
-
-caso("gravação: primeira vez com linha já existente vira conflito, não sobrescreve", async () => {
-  const f = bancoFalso({ linhaExiste: true, versao: "v9" });
-  const r = await gravarNuvem(f.banco, "u", { velho: true }, null, "v10");
-  assert.deepEqual(r, { status: "conflito" });
-  assert.equal(f.estado.escritas, 0);
-});
-
-caso("sem internet: vira erro e nada é gravado", async () => {
-  const f = bancoFalso({ linhaExiste: true, versao: "v1", falhaRede: true });
-  const r = await gravarNuvem(f.banco, "u", { a: 1 }, "v1", "v2");
-  assert.equal(r.status, "erro");
-  assert.equal(f.estado.escritas, 0);
-});
-
-caso("erro do banco ao atualizar vira erro (não conflito)", async () => {
-  const banco = {
-    lerAtualizado: async () => ({ atualizadoEm: "v1", erro: null }),
-    inserir: async () => ({ erro: null }),
-    atualizarSe: async () => ({ linhas: 0, erro: { message: "permission denied" } }),
-  };
-  const r = await gravarNuvem(banco, "u", {}, "v1", "v2");
-  assert.deepEqual(r, { status: "erro", mensagem: "permission denied" });
 });
 
 // --- Busca com nomes de academia (usa o catálogo real do app) ---
