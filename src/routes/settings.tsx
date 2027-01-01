@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { LogOut, Pause, Play, Trash2, Plus, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { LogOut, Pause, Play, Trash2, Plus, RotateCcw, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { AppShell, Card, Section } from "@/components/AppShell";
-import { useStore } from "@/lib/store";
+import { useStore, dadosParaCopia, type ResultadoNuvem } from "@/lib/store";
+import { montarCopia, nomeArquivoCopia, validarCopia } from "@/lib/copiaReset";
 import { AppleHealthSetup } from "@/components/AppleHealthSetup";
 import { ativarAvisos, avisoDeTeste, cadastradoNesteAparelho, estadoAvisos, type EstadoAvisos } from "@/lib/push";
 import { iniciarAvisoDescanso } from "@/lib/avisoDescanso";
@@ -16,7 +17,6 @@ export const Route = createFileRoute("/settings")({
 function SettingsPage() {
   const user = useStore((s) => s.user);
   const logout = useStore((s) => s.logout);
-  const resetProgress = useStore((s) => s.resetProgress);
   const targets = useStore((s) => s.targets);
   const updateTargets = useStore((s) => s.updateTargets);
 
@@ -40,27 +40,8 @@ function SettingsPage() {
             <LogOut className="h-3.5 w-3.5" /> Sair
           </button>
         </Card>
-        <Card className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-sm">Recomeçar do zero</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Zera nível, XP, histórico, missões, juramentos, rotina e metas. Mantém fichas de treino, perfil e medidas.
-            </p>
-          </div>
-          <button
-            onClick={() => {
-              if (
-                confirm(
-                  "Apagar todo o progresso e recomeçar? Fichas de treino, perfil e medidas ficam. Isso não pode ser desfeito.",
-                )
-              )
-                resetProgress();
-            }}
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/60 px-3 py-1.5 text-xs text-destructive"
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> Zerar
-          </button>
-        </Card>
+        <ZerarCard />
+        <RestaurarCard />
       </Section>
 
       <Section title="Avisos">
@@ -122,6 +103,245 @@ function SettingsPage() {
         />
       </Section>
     </AppShell>
+  );
+}
+
+// Caixa de confirmação própria (o app não usa confirm()).
+function Dialogo({
+  titulo,
+  texto,
+  botoes,
+  onFechar,
+}: {
+  titulo: string;
+  texto: string;
+  botoes: { rotulo: string; onClick: () => void; perigo?: boolean; desabilitado?: boolean }[];
+  onFechar?: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-5 backdrop-blur-sm" role="dialog" aria-modal="true">
+      <div className="w-full max-w-sm space-y-4 rounded-2xl border border-border bg-background p-5">
+        <h3 className="font-display text-lg font-bold">{titulo}</h3>
+        <p className="text-sm text-muted-foreground">{texto}</p>
+        <div className="flex flex-col gap-2">
+          {botoes.map((b) => (
+            <button
+              key={b.rotulo}
+              onClick={b.onClick}
+              disabled={b.desabilitado}
+              className={`min-h-11 rounded-xl border py-2 text-sm font-medium disabled:opacity-40 ${
+                b.perigo ? "border-destructive/60 text-destructive" : "border-border"
+              }`}
+            >
+              {b.rotulo}
+            </button>
+          ))}
+          {onFechar && (
+            <button onClick={onFechar} className="min-h-11 py-2 text-sm text-muted-foreground">
+              Cancelar
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function baixarArquivo(arquivo: File) {
+  const url = URL.createObjectURL(arquivo);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = arquivo.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+type EtapaZerar = "guardar" | "guardou" | "pronto" | "zerando";
+
+function ZerarCard() {
+  const zerarAgora = useStore((s) => s.zerarAgora);
+  const [etapa, setEtapa] = useState<EtapaZerar | null>(null);
+  const [mensagem, setMensagem] = useState<string | null>(null);
+
+  const fechar = () => {
+    if (etapa === "zerando") return;
+    setEtapa(null);
+    setMensagem(null);
+  };
+
+  // Gera o arquivo e abre salvar/compartilhar. Não vai para servidor, repositório nem log.
+  const guardarCopia = async () => {
+    const texto = JSON.stringify(montarCopia(dadosParaCopia()), null, 2);
+    const arquivo = new File([texto], nomeArquivoCopia(), { type: "application/json" });
+    try {
+      if (navigator.canShare?.({ files: [arquivo] })) {
+        await navigator.share({ files: [arquivo], title: "Cópia do Reset" });
+      } else {
+        baixarArquivo(arquivo);
+      }
+      setMensagem(null);
+      setEtapa("guardou");
+    } catch (erro) {
+      if (erro instanceof DOMException && erro.name === "AbortError") {
+        setMensagem("Cópia não guardada. Toque em Guardar cópia de novo.");
+        return;
+      }
+      // Compartilhar falhou de outro jeito: tenta baixar o arquivo.
+      try {
+        baixarArquivo(arquivo);
+        setMensagem(null);
+        setEtapa("guardou");
+      } catch {
+        setMensagem("Não foi possível gerar a cópia. Nada foi zerado.");
+      }
+    }
+  };
+
+  const zerar = async () => {
+    setEtapa("zerando");
+    setMensagem(null);
+    const r: ResultadoNuvem = await zerarAgora();
+    if (r.ok) {
+      setEtapa(null);
+      setMensagem("Zerado. Os dados já estão na nuvem.");
+    } else {
+      setEtapa("pronto");
+      setMensagem(r.mensagem);
+    }
+  };
+
+  return (
+    <>
+      <Card className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-sm">Recomeçar do zero</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Zera histórico, XP, nível, rotina, missões e metas. Mantém fichas de treino, perfil, medidas, remédios e meta de calorias.
+          </p>
+          {mensagem && <p className="mt-1 text-xs text-muted-foreground">{mensagem}</p>}
+        </div>
+        <button
+          onClick={() => {
+            setMensagem(null);
+            setEtapa("guardar");
+          }}
+          className="flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/60 px-3 py-1.5 text-xs text-destructive"
+        >
+          <RotateCcw className="h-3.5 w-3.5" /> Zerar
+        </button>
+      </Card>
+
+      {etapa === "guardar" && (
+        <Dialogo
+          titulo="Guarde uma cópia antes"
+          texto={
+            mensagem ??
+            "Vamos gerar um arquivo com todos os seus dados. Guarde-o em um lugar seguro (por exemplo, Arquivos ou Drive). Só depois de confirmar que guardou o zerar é liberado."
+          }
+          botoes={[{ rotulo: "Guardar cópia", onClick: guardarCopia }]}
+          onFechar={fechar}
+        />
+      )}
+      {etapa === "guardou" && (
+        <Dialogo
+          titulo="Confirme que guardou"
+          texto="Confira se o arquivo foi salvo. Sem ele, não dá para voltar atrás."
+          botoes={[
+            { rotulo: "Já guardei", onClick: () => setEtapa("pronto") },
+            { rotulo: "Guardar cópia de novo", onClick: guardarCopia },
+          ]}
+          onFechar={fechar}
+        />
+      )}
+      {(etapa === "pronto" || etapa === "zerando") && (
+        <Dialogo
+          titulo="Zerar agora?"
+          texto={
+            etapa === "zerando"
+              ? "Gravando na nuvem..."
+              : mensagem ?? "Isso apaga o histórico, XP, rotina e metas. Não dá para desfazer sem a cópia."
+          }
+          botoes={[{ rotulo: "Zerar agora", onClick: zerar, perigo: true, desabilitado: etapa === "zerando" }]}
+          onFechar={etapa === "zerando" ? undefined : fechar}
+        />
+      )}
+    </>
+  );
+}
+
+function RestaurarCard() {
+  const restaurarCopia = useStore((s) => s.restaurarCopia);
+  const entrada = useRef<HTMLInputElement>(null);
+  const [pendente, setPendente] = useState<{ dados: Record<string, unknown>; geradoEm: string } | null>(null);
+  const [mensagem, setMensagem] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  const escolheu = async (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    // Arquivo errado é recusado aqui, sem mexer em nada.
+    const r = validarCopia(await arquivo.text());
+    if (!r.ok) {
+      setPendente(null);
+      setMensagem(r.erro);
+      return;
+    }
+    setMensagem(null);
+    setPendente({ dados: r.dados, geradoEm: r.geradoEm });
+  };
+
+  const restaurar = async () => {
+    if (!pendente) return;
+    setOcupado(true);
+    try {
+      const r = await restaurarCopia(pendente.dados);
+      setMensagem(r.ok ? "Cópia restaurada." : r.mensagem);
+    } finally {
+      setPendente(null);
+      setOcupado(false);
+    }
+  };
+
+  return (
+    <>
+      <Card className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-sm">Restaurar cópia</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Troca os dados atuais pelos de um arquivo de cópia do Reset.
+          </p>
+          {mensagem && <p className="mt-1 text-xs text-muted-foreground">{mensagem}</p>}
+        </div>
+        <button
+          onClick={() => entrada.current?.click()}
+          disabled={ocupado}
+          className="flex shrink-0 items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-40"
+        >
+          <Upload className="h-3.5 w-3.5" /> Restaurar
+        </button>
+        <input
+          ref={entrada}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(e) => {
+            const arquivo = e.target.files?.[0];
+            e.target.value = "";
+            void escolheu(arquivo);
+          }}
+        />
+      </Card>
+
+      {pendente && (
+        <Dialogo
+          titulo="Restaurar esta cópia?"
+          texto={`Cópia de ${new Date(pendente.geradoEm).toLocaleString("pt-BR")}. Os dados que estão no app agora serão substituídos.`}
+          botoes={[{ rotulo: "Restaurar", onClick: restaurar, perigo: true, desabilitado: ocupado }]}
+          onFechar={ocupado ? undefined : () => setPendente(null)}
+        />
+      )}
+    </>
   );
 }
 

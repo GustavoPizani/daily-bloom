@@ -154,14 +154,34 @@ export async function resolveCatalogMeta(names: string[]): Promise<Record<string
   return out;
 }
 
+const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+// Nomes de academia que não aparecem no catálogo. Chave e valor sem acento.
+// Ex.: "cadeira adutora" → "aducao quadril" (acha "adução de quadril sentado na máquina").
+const APELIDOS_ACADEMIA: [string, string][] = [
+  ["cadeira adutora", "aducao quadril"],
+  ["adutora", "aducao quadril"],
+  ["cadeira abdutora", "abducao quadril"],
+  ["abdutora", "abducao quadril"],
+  ["puxador", "puxada"],
+];
+
+/** Troca nomes de academia por termos do catálogo (já sem acento). */
+export function expandirApelidos(consulta: string): string {
+  let q = fold(consulta);
+  for (const [de, para] of APELIDOS_ACADEMIA) {
+    if (q.includes(de)) q = q.split(de).join(para);
+  }
+  return q;
+}
+
 /** Accent-insensitive search over pt-BR and English names. */
 export function searchCatalog(
   all: CatalogExercise[],
   query: string,
   limit = 200,
 ): CatalogExercise[] {
-  const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-  const words = fold(query).split(/\s+/).filter(Boolean);
+  const words = expandirApelidos(query).split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const hits: { e: CatalogExercise; score: number }[] = [];
   for (const e of all) {

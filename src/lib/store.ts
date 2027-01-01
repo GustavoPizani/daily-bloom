@@ -2,6 +2,10 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { supabase } from "./supabaseClient";
 import { garantirInscricao } from "./push";
+import { gravarNuvem, type BancoEstado } from "./sincronizacao";
+import { zerarDados } from "./copiaReset";
+
+export type ResultadoNuvem = { ok: boolean; mensagem: string };
 
 export type Todo = {
   id: string;
@@ -195,8 +199,13 @@ type State = {
   /** false = brand-new account that still has to go through the first-access setup. */
   onboarded?: boolean;
   setOnboarded: (v: boolean) => void;
-  /** Wipes progress and history (keeps workout plans, profile and body measurements) and reruns the setup. */
-  resetProgress: () => void;
+  /**
+   * "Recomeçar do zero". Só aplica aqui se a nuvem gravar primeiro. Se falhar, nada muda.
+   * Mantém fichas, perfil, medidas, remédios, registro de remédios e meta de calorias.
+   */
+  zerarAgora: () => Promise<ResultadoNuvem>;
+  /** Troca os dados pela cópia (já validada). Só aplica se a nuvem gravar primeiro. */
+  restaurarCopia: (dados: Record<string, unknown>) => Promise<ResultadoNuvem>;
 
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string) => Promise<{ needsConfirmation: boolean }>;
@@ -305,7 +314,7 @@ const defaultTargets: Targets = {
 
 export const useStore = create<State>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       user: null,
       sessionLoaded: false,
       todos: defaultTodos,
@@ -330,18 +339,21 @@ export const useStore = create<State>()(
       challengeStartDate: null,
       setChallengeStartDate: (date) => set({ challengeStartDate: date }),
       setOnboarded: (v) => set({ onboarded: v }),
-      resetProgress: () =>
-        set((s) => ({
-          ...blankUserData(),
-          workoutTemplates: s.workoutTemplates,
-          exerciseMeta: s.exerciseMeta,
-          exerciseNameCache: s.exerciseNameCache,
-          exerciseGifCache: s.exerciseGifCache,
-          profile: s.profile,
-          weightLog: s.weightLog,
-          bioimpedanceHistory: s.bioimpedanceHistory,
-          hero: { name: s.hero.name, avatarSeed: s.hero.avatarSeed, body: s.hero.body },
-        })),
+      zerarAgora: async () => {
+        const s = get();
+        if (!s.user || !cloudReady) return { ok: false, mensagem: "Aguarde a sincronização terminar e tente de novo. Nada foi zerado." };
+        const dados = zerarDados(pickCloudData(s) as unknown as Record<string, unknown>, blankUserData() as unknown as Record<string, unknown>);
+        return aplicarNuvem(s.user.id, dados as unknown as CloudData, "zerar");
+      },
+      restaurarCopia: async (copia) => {
+        const s = get();
+        if (!s.user || !cloudReady) return { ok: false, mensagem: "Aguarde a sincronização terminar e tente de novo. Nada foi alterado." };
+        // Só as chaves que o app conhece; o resto do arquivo é ignorado.
+        const vazio = blankUserData() as unknown as Record<string, unknown>;
+        const dados: Record<string, unknown> = { ...vazio, onboarded: true };
+        for (const k of Object.keys(vazio)) if (k in copia) dados[k] = copia[k];
+        return aplicarNuvem(s.user.id, dados as unknown as CloudData, "restaurar");
+      },
       weightLog: {},
       medications: [],
       medicationLog: {},
@@ -370,6 +382,7 @@ export const useStore = create<State>()(
       },
       logout: async () => {
         cloudReady = false;
+        ultimoAtualizado = null;
         await supabase.auth.signOut();
         set({ user: null, ...blankUserData() });
       },
@@ -607,19 +620,64 @@ function pickCloudData(s: State): CloudData {
   };
 }
 
-async function pushCloudState(userId: string, s: State) {
-  const { error } = await supabase.from("app_state").upsert({
-    user_id: userId,
-    data: pickCloudData(s),
-    updated_at: new Date().toISOString(),
-  });
-  if (error) console.error(error);
+// Versão da linha na nuvem que este aparelho leu (updated_at). Gravação só passa se ainda for essa.
+let ultimoAtualizado: string | null = null;
+
+const bancoSupabase: BancoEstado = {
+  async lerAtualizado(userId) {
+    const { data, error } = await supabase.from("app_state").select("updated_at").eq("user_id", userId).maybeSingle();
+    return { atualizadoEm: (data?.updated_at as string | undefined) ?? null, erro: error ? { message: error.message } : null };
+  },
+  async inserir(userId, dados, agora) {
+    const { error } = await supabase.from("app_state").insert({ user_id: userId, data: dados, updated_at: agora });
+    return { erro: error ? { message: error.message } : null };
+  },
+  async atualizarSe(userId, dados, agora, esperado) {
+    const { data, error } = await supabase
+      .from("app_state")
+      .update({ data: dados, updated_at: agora })
+      .eq("user_id", userId)
+      .eq("updated_at", esperado)
+      .select("user_id");
+    return { linhas: data?.length ?? 0, erro: error ? { message: error.message } : null };
+  },
+};
+
+/** Grava os dados atuais. Se outro aparelho gravou antes, recarrega da nuvem em vez de sobrescrever. */
+async function enviarNuvem(userId: string) {
+  const r = await gravarNuvem(bancoSupabase, userId, pickCloudData(useStore.getState()), ultimoAtualizado);
+  if (r.status === "ok") ultimoAtualizado = r.atualizadoEm;
+  else if (r.status === "conflito") await pullCloudState(userId);
+  else console.error(r.mensagem);
+}
+
+/** Grava `dados` na nuvem e só então aplica localmente. Se a nuvem recusar, nada muda aqui. */
+async function aplicarNuvem(userId: string, dados: CloudData, acao: "zerar" | "restaurar"): Promise<ResultadoNuvem> {
+  const r = await gravarNuvem(bancoSupabase, userId, dados, ultimoAtualizado);
+  if (r.status === "conflito")
+    return {
+      ok: false,
+      mensagem: `Outro aparelho gravou dados agora. Nada foi ${acao === "zerar" ? "zerado" : "alterado"}. Abra o app, confira e tente de novo.`,
+    };
+  if (r.status === "erro")
+    return {
+      ok: false,
+      mensagem: `Não foi possível gravar na nuvem. Verifique a internet. Nada foi ${acao === "zerar" ? "zerado" : "alterado"}.`,
+    };
+  ultimoAtualizado = r.atualizadoEm;
+  useStore.setState(dados as Partial<State>);
+  return { ok: true, mensagem: "" };
+}
+
+/** Dados do usuário no formato da cópia (sem e-mail, senha ou token). */
+export function dadosParaCopia(): Record<string, unknown> {
+  return pickCloudData(useStore.getState()) as unknown as Record<string, unknown>;
 }
 
 async function pullCloudState(userId: string) {
   const { data, error } = await supabase
     .from("app_state")
-    .select("data")
+    .select("data, updated_at")
     .eq("user_id", userId)
     .maybeSingle();
   if (error) {
@@ -627,6 +685,7 @@ async function pullCloudState(userId: string) {
     cloudReady = true;
     return;
   }
+  ultimoAtualizado = (data?.updated_at as string | undefined) ?? null;
   if (data?.data) {
     // Start from a blank account so nothing from a previous user on this device survives;
     // accounts saved before onboarding existed count as already set up.
@@ -634,7 +693,7 @@ async function pullCloudState(userId: string) {
   } else {
     // First login ever: empty account, first-access setup pending.
     useStore.setState(blankUserData());
-    await pushCloudState(userId, useStore.getState());
+    await enviarNuvem(userId);
   }
   cloudReady = true;
 }
@@ -649,7 +708,7 @@ useStore.subscribe((state) => {
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pendenteUserId = null;
-    pushCloudState(userId, useStore.getState());
+    void enviarNuvem(userId);
   }, 800);
 });
 
@@ -660,7 +719,7 @@ function gravarPendenteAgora() {
   if (pushTimer) clearTimeout(pushTimer);
   const userId = pendenteUserId;
   pendenteUserId = null;
-  pushCloudState(userId, useStore.getState());
+  void enviarNuvem(userId);
 }
 if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", () => {
