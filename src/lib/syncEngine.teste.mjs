@@ -9,7 +9,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 // Nuvem falsa: uma linha, com versão (updated_at) e contagem de escritas.
 function nuvem() {
   let relogio = 0;
-  const s = { linha: null, escritas: 0, offline: false, respostaPerdida: 0, atrasoMs: 0 };
+  const s = { linha: null, escritas: 0, offline: false, respostaPerdida: 0, atrasoMs: 0, travar: null };
   const pausa = () => (s.atrasoMs ? new Promise((r) => setTimeout(r, s.atrasoMs)) : null);
   const banco = {
     async lerAtualizado() {
@@ -29,8 +29,10 @@ function nuvem() {
       await pausa();
       if (s.offline) throw new Error("Failed to fetch");
       if (!s.linha || s.linha.at !== esperado) return { linhas: 0, erro: null };
+      if (s.travar === "antes") return new Promise(() => {}); // o app morre: nunca chega
       s.linha = { at: agora, dados: clone(dados) };
       s.escritas++;
+      if (s.travar === "depois") return new Promise(() => {}); // chegou, mas a resposta nunca volta
       if (s.respostaPerdida > 0) {
         s.respostaPerdida--;
         throw new Error("resposta perdida depois de gravar");
@@ -203,6 +205,90 @@ caso("fechar o app com gravação pendente: ao abrir de novo, a mudança vai par
   assert.deepEqual(nuvemItens(nv), ["antes de fechar"], "a mudança pendente não foi descartada");
   assert.deepEqual(b.local.itens, ["antes de fechar"], "o aparelho continua com a mudança");
   assert.equal(b.avisos, 0);
+});
+
+const pausaCurta = () => new Promise((r) => setTimeout(r, 10));
+
+// Abre o app de novo, com o que ficou no aparelho (armazenamento e dados locais).
+function reabrir(a, nv) {
+  const b = { local: clone(a.local), armazem: a.armazem, avisos: 0, timers: [] };
+  b.eng = criarSincronizador(aparelhoDeps(b, nv));
+  return b;
+}
+
+// Quatro casos de "o app morre": tem que reabrir com o dado no aparelho e na nuvem, sem conflito.
+caso("(a) marcar e o app morrer antes dos 800 ms: ao reabrir, a marcação está no aparelho e na nuvem", async () => {
+  const nv = nuvem();
+  const a = aparelho(nv);
+  await a.eng.carregar("u");
+  await a.passar();
+  a.mudar("marcado"); // o timer de 800 ms nunca roda: o app morre aqui
+  const b = reabrir(a, nv);
+  await b.eng.carregar("u");
+  assert.deepEqual(b.local.itens, ["marcado"], "a marcação sumiu do aparelho");
+  assert.deepEqual(nuvemItens(nv), ["marcado"], "a marcação não chegou à nuvem");
+  assert.equal(b.avisos, 0, "não pode avisar conflito");
+  assert.equal(copiaSalva(b), null);
+});
+
+caso("(b) o app morre com o envio sem resposta, e ele não chegou: ao reabrir, vai para a nuvem", async () => {
+  const nv = nuvem();
+  const a = aparelho(nv);
+  await a.eng.carregar("u");
+  await a.passar();
+  nv.s.travar = "antes"; // o envio fica pendurado e nada é gravado
+  a.mudar("envio perdido");
+  for (const t of a.timers) t.fn(); // começa o envio; o app morre sem resposta
+  a.timers = [];
+  await pausaCurta();
+  nv.s.travar = null;
+  const b = reabrir(a, nv);
+  await b.eng.carregar("u");
+  assert.deepEqual(b.local.itens, ["envio perdido"], "a marcação sumiu do aparelho");
+  assert.deepEqual(nuvemItens(nv), ["envio perdido"], "a marcação não chegou à nuvem");
+  assert.equal(b.avisos, 0);
+  assert.equal(copiaSalva(b), null);
+});
+
+caso("(c) o envio chegou mas a resposta se perdeu; marcam outra coisa e o app morre: ao reabrir, as duas estão", async () => {
+  const nv = nuvem();
+  const a = aparelho(nv);
+  await a.eng.carregar("u");
+  await a.passar();
+  nv.s.travar = "depois"; // a nuvem grava e a resposta nunca volta
+  a.mudar("X");
+  for (const t of a.timers) t.fn();
+  a.timers = [];
+  await pausaCurta();
+  nv.s.travar = null;
+  a.mudar("Y"); // marcado depois do envio sem resposta; o app morre antes do timer
+  const b = reabrir(a, nv);
+  await b.eng.carregar("u");
+  assert.deepEqual(b.local.itens, ["X", "Y"], "a marcação sumiu do aparelho");
+  assert.deepEqual(nuvemItens(nv), ["X", "Y"], "a nuvem não ficou com X e Y");
+  assert.equal(b.avisos, 0, "não pode avisar conflito");
+  assert.equal(copiaSalva(b), null);
+});
+
+caso("(d) marcar outra coisa durante o envio e o app morrer logo depois do ok: ao reabrir, as duas estão", async () => {
+  const nv = nuvem();
+  nv.s.atrasoMs = 30;
+  const a = aparelho(nv);
+  await a.eng.carregar("u");
+  await a.passar();
+  a.mudar("X");
+  for (const t of a.timers) t.fn(); // só o envio de X começa (sem descarregar a fila)
+  a.timers = [];
+  await pausaCurta(); // X já foi para a nuvem e ainda não voltou a resposta
+  a.mudar("Y"); // marcado durante o envio; o timer de Y nunca roda
+  await new Promise((r) => setTimeout(r, 120)); // o ok de X chega; o app morre logo depois
+  assert.deepEqual(nuvemItens(nv), ["X"]);
+  const b = reabrir(a, nv);
+  await b.eng.carregar("u");
+  assert.deepEqual(b.local.itens, ["X", "Y"], "Y sumiu do aparelho");
+  assert.deepEqual(nuvemItens(nv), ["X", "Y"], "Y não chegou à nuvem");
+  assert.equal(b.avisos, 0, "não pode avisar conflito");
+  assert.equal(copiaSalva(b), null);
 });
 
 // Mesmas dependências de `aparelho`, para reabrir o app com o mesmo armazenamento.

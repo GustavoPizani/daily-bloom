@@ -48,7 +48,7 @@ export async function gravarNuvem(
   userId: string,
   dados: Dados,
   base: string | null,
-  opcoes: { agora?: string; tentativa?: Tentativa | null } = {},
+  opcoes: { agora?: string; tentativas?: Tentativa[] } = {},
 ): Promise<ResultadoGravacao> {
   const agora = opcoes.agora ?? new Date().toISOString();
   const texto = estavel(dados);
@@ -56,13 +56,13 @@ export async function gravarNuvem(
     if (base === null) {
       const { erro } = await banco.inserir(userId, dados, agora);
       if (!erro) return { status: "ok", atualizadoEm: agora, texto };
-      return await recuperar(banco, userId, dados, texto, opcoes.tentativa ?? null, agora, erro.message);
+      return await recuperar(banco, userId, dados, texto, opcoes.tentativas ?? [], agora, erro.message);
     }
 
     const { linhas, erro } = await banco.atualizarSe(userId, dados, agora, base);
     if (erro) return { status: "erro", mensagem: erro.message, agora };
     if (linhas === 1) return { status: "ok", atualizadoEm: agora, texto };
-    return await recuperar(banco, userId, dados, texto, opcoes.tentativa ?? null, agora, "conflito");
+    return await recuperar(banco, userId, dados, texto, opcoes.tentativas ?? [], agora, "conflito");
   } catch (e) {
     // Sem internet ou falha inesperada: é erro, nunca "gravou".
     return { status: "erro", mensagem: e instanceof Error ? e.message : "falha de rede", agora };
@@ -75,7 +75,7 @@ async function recuperar(
   userId: string,
   dados: Dados,
   texto: string,
-  tentativa: Tentativa | null,
+  tentativas: Tentativa[],
   agora: string,
   motivo: string,
 ): Promise<ResultadoGravacao> {
@@ -87,8 +87,8 @@ async function recuperar(
   const textoNuvem = estavel(atual.dados);
   // 1) a nuvem já tem exatamente o que este aparelho quer gravar
   if (textoNuvem === texto) return { status: "reconhecido", atualizadoEm: atual.atualizadoEm, texto: textoNuvem };
-  // 2) a nuvem tem o que a tentativa anterior (sem resposta) mandou
-  if (tentativa && mesmoInstante(atual.atualizadoEm, tentativa.agora) && textoNuvem === tentativa.texto)
+  // 2) a nuvem tem o que um envio anterior (sem resposta) mandou
+  if (tentativas.some((x) => mesmoInstante(atual.atualizadoEm, x.agora) && textoNuvem === x.texto))
     return { status: "reconhecido", atualizadoEm: atual.atualizadoEm, texto: textoNuvem };
   return { status: "conflito" };
 }
